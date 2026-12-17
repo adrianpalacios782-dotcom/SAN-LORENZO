@@ -95,7 +95,7 @@ Análisis basado en el estado actual del repo (Vite + React + TS + Three.js + Sp
 
 **Evidencia:** `vite.config.ts` simple; Vercel comprime con Brotli/gzip automáticamente.
 
-- ✅ **Hecho:** `vercel.json` con `Cache-Control` inmutable (1 año) para `/assets/*` y caché de 7 días para `/images`, `/models` y `/fonts`, más rewrite SPA excluyendo assets.
+- ✅ **Hecho:** `vercel.json` con `Cache-Control` inmutable (1 año) para `/assets/*` y caché de 7 días para `/images`, `/models`, `/audio` y `/fonts`, más rewrite SPA excluyendo assets (incluido `/audio/`).
 - ⬜ Pendiente al desplegar: comprobar que Vercel sirve `dist/` y que los headers se aplican.
 
 - **Habilitar compresión Brotli/gzip en el servidor/CDN** (no en Vite dev). Para assets estáticos grandes es crítico.
