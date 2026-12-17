@@ -1,0 +1,299 @@
+@import "tailwindcss";
+
+/*
+ * Paleta cálida «Huella Chapaca» — tierra, madera, vino tinto, oro suave y crema.
+ * Estética mobile-first dark-glassmorphism para la Casa del Moto Méndez.
+ */
+@theme {
+  --color-tierra-950: #140b08;
+  --color-tierra-900: #1f120d;
+  --color-tierra-800: #2e1c14;
+  --color-madera-600: #6b4226;
+  --color-vino-700: #6b1e2e;
+  --color-vino-600: #852638;
+  --color-vino-500: #a43449;
+  --color-oro-500: #c79a48;
+  --color-oro-400: #e2bd73;
+  --color-oro-300: #f1d69c;
+  --color-crema-100: #f3e6cf;
+  --color-crema-50: #fbf5ea;
+
+  --font-serif: "Cormorant Garamond", "Playfair Display", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--color-tierra-950);
+    color: var(--color-crema-100);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
+  }
+
+  button {
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Dark-glassmorphism cálido                                                 */
+/* -------------------------------------------------------------------------- */
+
+.glass {
+  background: linear-gradient(155deg, rgba(35, 20, 14, 0.72), rgba(20, 11, 8, 0.62));
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  border: 1px solid rgba(226, 189, 115, 0.22);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(251, 245, 234, 0.08);
+}
+
+.mm-glow {
+  box-shadow:
+    0 0 0 1px rgba(226, 189, 115, 0.35),
+    0 10px 28px rgba(107, 30, 46, 0.45),
+    0 0 22px rgba(226, 189, 115, 0.22);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Hotspots 3D proyectados sobre la escena                                   */
+/* -------------------------------------------------------------------------- */
+
+.mm-hotspot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--color-crema-50);
+  will-change: transform, opacity;
+  transition: opacity 220ms ease;
+  touch-action: manipulation;
+}
+
+.mm-hotspot:focus-visible {
+  outline: 2px solid var(--color-oro-400);
+  outline-offset: 4px;
+  border-radius: 14px;
+}
+
+.mm-hotspot--info {
+  z-index: 2;
+}
+
+.mm-hotspot--nav {
+  z-index: 3;
+}
+
+.mm-pulse {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 38px;
+  height: 38px;
+  margin-left: -19px;
+  border-radius: 9999px;
+  border: 2px solid rgba(226, 189, 115, 0.85);
+  background: rgba(226, 189, 115, 0.14);
+  pointer-events: none;
+  animation: mm-pulse-ring 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.mm-dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  background: linear-gradient(150deg, rgba(46, 24, 17, 0.9), rgba(20, 11, 8, 0.88));
+  border: 1.5px solid rgba(226, 189, 115, 0.85);
+  color: var(--color-oro-300);
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.5),
+    0 0 14px rgba(226, 189, 115, 0.32);
+  transition: transform 180ms ease, background-color 180ms ease;
+}
+
+.mm-hotspot--info:hover .mm-dot,
+.mm-hotspot--info:active .mm-dot {
+  transform: scale(1.1);
+  background: linear-gradient(150deg, rgba(107, 30, 46, 0.95), rgba(46, 24, 17, 0.95));
+}
+
+.mm-nav-dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background: linear-gradient(145deg, #852638, #551723);
+  border: 1.5px solid rgba(241, 214, 156, 0.92);
+  color: var(--color-crema-50);
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.55),
+    0 0 16px rgba(226, 189, 115, 0.35);
+  animation: mm-float 2.4s ease-in-out infinite;
+  transition: transform 180ms ease;
+}
+
+.mm-hotspot--nav:hover .mm-nav-dot,
+.mm-hotspot--nav:active .mm-nav-dot {
+  transform: scale(1.12);
+}
+
+.mm-label {
+  max-width: 148px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  background: rgba(20, 11, 8, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(226, 189, 115, 0.3);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: var(--color-crema-50);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.mm-hotspot--nav .mm-label {
+  background: rgba(107, 30, 46, 0.85);
+  border-color: rgba(241, 214, 156, 0.45);
+  color: var(--color-crema-50);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Animaciones                                                               */
+/* -------------------------------------------------------------------------- */
+
+.mm-spinner {
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  border: 2.5px solid rgba(226, 189, 115, 0.2);
+  border-top-color: var(--color-oro-400);
+  animation: mm-spin 0.85s linear infinite;
+}
+
+.mm-fade-in {
+  animation: mm-fade 280ms ease-out both;
+}
+
+.mm-sheet {
+  animation: mm-sheet-up 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mm-swipe {
+  animation: mm-swipe-x 2.2s ease-in-out infinite;
+}
+
+.mm-kenburns {
+  animation: mm-kenburns-zoom 22s ease-in-out infinite alternate;
+  transform-origin: center 40%;
+}
+
+@keyframes mm-pulse-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.9;
+  }
+  70% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+@keyframes mm-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes mm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes mm-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mm-sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mm-swipe-x {
+  0%,
+  100% {
+    transform: translateX(-8px) rotate(-6deg);
+  }
+  50% {
+    transform: translateX(8px) rotate(6deg);
+  }
+}
+
+@keyframes mm-kenburns-zoom {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mm-pulse,
+  .mm-nav-dot,
+  .mm-swipe,
+  .mm-kenburns {
+    animation: none;
+  }
+}

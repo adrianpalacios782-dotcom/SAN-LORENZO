@@ -1,0 +1,660 @@
+/**
+ * Casa del Moto Méndez · San Lorenzo, Tarija (Bolivia)
+ * Ecosistema turístico «Huella Chapaca» — «San Lorenzo te conquista»
+ *
+ * Estructura de datos de los 7 ambientes del recorrido 3D/VR:
+ * fotografías reales, modelos Gaussian Splat (.spz/.ply) o .glb opcionales,
+ * conexiones de navegación, hotspots históricos y guiones del guía virtual.
+ *
+ * Todas las rutas son relativas a la raíz web (carpeta /public).
+ */
+
+export type SpaceId =
+  | 'exterior-fachada'
+  | 'zaguan-recepcion'
+  | 'galeria-reliquias'
+  | 'dormitorio-historico'
+  | 'balcon-mirador'
+  | 'patio-mural'
+  | 'jardin-pozo'
+
+export type ModelFormat = 'spz' | 'ply' | 'glb'
+
+export interface ModelSource {
+  url: string
+  format: ModelFormat
+}
+
+/** Coordenada normalizada sobre la fotografía (0..1, origen arriba-izquierda). */
+export interface PhotoPoint {
+  u: number
+  v: number
+}
+
+export type Vec3 = [number, number, number]
+
+export type HotspotIcon = 'info' | 'eye' | 'sword' | 'bed' | 'flame' | 'tree' | 'mural' | 'portrait' | 'medal' | 'well'
+
+export interface InfoHotspot {
+  id: string
+  title: string
+  /** Fecha o época mostrada en la tarjeta. */
+  date: string
+  description: string
+  image: string
+  /** object-position CSS para encuadrar la foto en la tarjeta. */
+  imagePosition?: string
+  icon: HotspotIcon
+  /** Ubicación sobre la foto (modo de respaldo y aproximación en 3D). */
+  at: PhotoPoint
+  /** Posición exacta opcional en el espacio del modelo 3D (metros). */
+  position3d?: Vec3
+}
+
+export interface NavHotspot {
+  target: SpaceId
+  label: string
+  /** Posición horizontal sobre la foto (0..1) donde aparece el punto de suelo. */
+  u: number
+  /** Distancia al punto sobre el suelo (metros). */
+  distance?: number
+  /** Posición exacta opcional sobre el suelo del modelo 3D. */
+  position3d?: Vec3
+}
+
+export interface GuideCue {
+  text: string
+  /** Segundo de inicio opcional (sincronía exacta con el .mp3). */
+  start?: number
+}
+
+export interface ModelTransform {
+  position?: Vec3
+  /** Rotación Euler en radianes. Muchos splats generados vienen invertidos (π en X). */
+  rotation?: Vec3
+  scale?: number
+}
+
+export interface PanoramaConfig {
+  /** Campo de visión horizontal que cubre la foto en el entorno de respaldo (grados). */
+  hfov: number
+  /** Proporción inferior de la foto que se proyecta sobre el suelo (efecto de profundidad). */
+  floorRatio: number
+  /** Proporción superior que se curva como techo/cielo. */
+  ceilingRatio: number
+  /** Radio del entorno (metros). */
+  radius: number
+  /** Orientación inicial de la cámara (grados, 0 = centro de la foto). */
+  initialYaw?: number
+  initialPitch?: number
+}
+
+export interface MotoMendezSpace {
+  id: SpaceId
+  order: number
+  name: string
+  shortName: string
+  level: 'Exterior' | 'Planta baja' | 'Planta alta' | 'Patio' | 'Jardín'
+  summary: string
+  image: string
+  gallery?: string[]
+  panorama: PanoramaConfig
+  models: {
+    present: ModelSource[]
+    past: ModelSource[]
+  }
+  modelTransform?: ModelTransform
+  /** Radio máximo de desplazamiento con el joystick (metros). */
+  walkRadius?: number
+  nav: NavHotspot[]
+  hotspots: InfoHotspot[]
+  guide: {
+    title: string
+    audio: string
+    cues: GuideCue[]
+  }
+  past: {
+    caption: string
+    /** Iluminación de la recreación: interior (velas/faroles) o exterior (sol de época). */
+    lighting: 'candle' | 'daylight'
+  }
+  /** Posición en el mapa esquemático del recorrido (0..100). */
+  map: { x: number; y: number }
+}
+
+const IMG = '/images/moto-mendez'
+const MODELS = '/models/moto-mendez'
+const AUDIO = '/audio/moto-mendez'
+
+/** Genera las rutas candidatas (.spz → .ply → .glb) para un archivo base. */
+const modelCandidates = (base: string): ModelSource[] => [
+  { url: `${MODELS}/${base}.spz`, format: 'spz' },
+  { url: `${MODELS}/${base}.ply`, format: 'ply' },
+  { url: `${MODELS}/${base}.glb`, format: 'glb' },
+]
+
+const models = (base: string) => ({
+  present: modelCandidates(base),
+  past: modelCandidates(`${base}-1820`),
+})
+
+/** Transformación por defecto para splats generados (convención OpenCV → Three.js). */
+const SPLAT_DEFAULT: ModelTransform = { position: [0, 0, 0], rotation: [Math.PI, 0, 0], scale: 1 }
+
+export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
+  {
+    id: 'exterior-fachada',
+    order: 1,
+    name: 'Fachada Esquinera y Balcón',
+    shortName: 'Fachada',
+    level: 'Exterior',
+    summary:
+      'Casona colonial blanca de dos plantas, con zócalo de piedra, techo de teja y el célebre balcón esquinero de madera oscura.',
+    image: `${IMG}/01-fachada.png`,
+    gallery: [`${IMG}/moto-mendez-fachada.jpg`, `${IMG}/moto-mendez-referencia.jpg`],
+    panorama: { hfov: 92, floorRatio: 0.2, ceilingRatio: 0.18, radius: 7, initialPitch: 6 },
+    models: models('01-fachada'),
+    modelTransform: SPLAT_DEFAULT,
+    walkRadius: 2.4,
+    nav: [{ target: 'zaguan-recepcion', label: 'Entrar al zaguán', u: 0.57, distance: 3.2 }],
+    hotspots: [
+      {
+        id: 'balcon-esquinero',
+        title: 'El balcón esquinero',
+        date: 'Época colonial · s. XVIII–XIX',
+        description:
+          'El balcón volado de madera oscura, con balaustres torneados y arcos de medio punto, domina la esquina de la casona. Era el lugar desde donde la familia observaba la vida de la calle y las procesiones del pueblo. Hoy es una de las imágenes más reconocibles de San Lorenzo.',
+        image: `${IMG}/01-fachada.png`,
+        imagePosition: '50% 40%',
+        icon: 'eye',
+        at: { u: 0.56, v: 0.43 },
+      },
+      {
+        id: 'cartel-libertadores',
+        title: '«Casa de los Libertadores de América»',
+        date: 'Homenaje patrimonial',
+        description:
+          'La placa sobre el portón recuerda que esta casa perteneció a José Eustaquio Méndez, el «Moto» Méndez (San Lorenzo, 1784 – 1841), caudillo de las guerrillas de la independencia en el valle de Tarija.',
+        image: `${IMG}/02-zaguan.png`,
+        imagePosition: '50% 8%',
+        icon: 'info',
+        at: { u: 0.57, v: 0.62 },
+      },
+      {
+        id: 'zocalo-piedra',
+        title: 'Muros de adobe y zócalo de piedra',
+        date: 'Técnica constructiva tradicional',
+        description:
+          'Gruesos muros de adobe encalado se apoyan sobre un zócalo de piedra de río que los protege de la humedad. El techo de teja colonial sobre estructura de madera completa la arquitectura típica de los valles chapacos.',
+        image: `${IMG}/moto-mendez-referencia.jpg`,
+        imagePosition: '30% 75%',
+        icon: 'info',
+        at: { u: 0.2, v: 0.86 },
+      },
+    ],
+    guide: {
+      title: 'Bienvenidos a la casa del Moto Méndez',
+      audio: `${AUDIO}/exterior-fachada.mp3`,
+      cues: [
+        { text: 'Bienvenidos a San Lorenzo, en el corazón del valle de Tarija. San Lorenzo te conquista.' },
+        { text: 'Frente a nosotros se levanta la casona donde vivió José Eustaquio Méndez, conocido por todos como el Moto Méndez.' },
+        { text: 'Sus muros de adobe encalado, el zócalo de piedra y el techo de teja conservan la arquitectura colonial de los valles chapacos.' },
+        { text: 'Observen el balcón esquinero de madera oscura: es el símbolo de esta casa y de todo el pueblo.' },
+        { text: 'Sobre la puerta, una placa la recuerda como Casa de los Libertadores de América. Crucemos juntos el zaguán.' },
+      ],
+    },
+    past: {
+      caption: 'Hacia 1820 la calle era de tierra apisonada y la casona, recién encalada, servía de punto de reunión de los montoneros del valle.',
+      lighting: 'daylight',
+    },
+    map: { x: 18, y: 84 },
+  },
+  {
+    id: 'zaguan-recepcion',
+    order: 2,
+    name: 'Zaguán de Ingreso',
+    shortName: 'Zaguán',
+    level: 'Planta baja',
+    summary:
+      'Entrada bajo el cartel «Casa de los Libertadores de América», con piso de ladrillo pastelero y el retrato de Eustaquio Méndez.',
+    image: `${IMG}/02-zaguan.png`,
+    panorama: { hfov: 84, floorRatio: 0.26, ceilingRatio: 0.12, radius: 5.5, initialPitch: 2 },
+    models: models('02-zaguan'),
+    modelTransform: SPLAT_DEFAULT,
+    walkRadius: 1.8,
+    nav: [
+      { target: 'galeria-reliquias', label: 'Galería principal', u: 0.29, distance: 3 },
+      { target: 'exterior-fachada', label: 'Volver a la fachada', u: 0.9, distance: 2.2 },
+    ],
+    hotspots: [
+      {
+        id: 'retrato-mendez',
+        title: 'Retrato de Eustaquio Méndez',
+        date: '1784 – 1841',
+        description:
+          'El retrato muestra al caudillo chapaco con su sombrero de ala ancha. Una herida de combate le dejó la mano mutilada; en el habla del valle, «moto» significa precisamente eso, y así nació el apodo con el que pasó a la historia.',
+        image: `${IMG}/02-zaguan.png`,
+        imagePosition: '52% 40%',
+        icon: 'portrait',
+        at: { u: 0.53, v: 0.41 },
+      },
+      {
+        id: 'la-tablada',
+        title: 'La Tablada, 15 de abril de 1817',
+        date: '15 · IV · 1817',
+        description:
+          'El cartel conmemorativo recuerda los 200 años de la Batalla de La Tablada, victoria patriota que liberó Tarija del dominio realista. Las fuerzas guerrilleras del valle, entre ellas los montoneros de Méndez, fueron decisivas en la jornada.',
+        image: `${IMG}/02-zaguan.png`,
+        imagePosition: '45% 68%',
+        icon: 'medal',
+        at: { u: 0.47, v: 0.67 },
+      },
+      {
+        id: 'piso-pastelero',
+        title: 'Piso de ladrillo pastelero',
+        date: 'Tradición constructiva colonial',
+        description:
+          'El zaguán conserva el piso de ladrillo pastelero cocido en hornos locales: piezas cuadradas y delgadas que mantienen fresco el interior en los veranos del valle.',
+        image: `${IMG}/02-zaguan.png`,
+        imagePosition: '40% 90%',
+        icon: 'info',
+        at: { u: 0.3, v: 0.88 },
+      },
+    ],
+    guide: {
+      title: 'El zaguán de los libertadores',
+      audio: `${AUDIO}/zaguan-recepcion.mp3`,
+      cues: [
+        { text: 'Entramos al zaguán, el espacio que unía la calle con la vida íntima de la casa.' },
+        { text: 'Bajo nuestros pies, el ladrillo pastelero, cocido en los hornos del propio valle.' },
+        { text: 'Al frente nos mira Eustaquio Méndez. Una herida de batalla le dejó la mano mutilada, moto en el habla chapaca, y de allí su apodo.' },
+        { text: 'El cartel recuerda la Batalla de La Tablada, el quince de abril de mil ochocientos diecisiete, cuando Tarija se liberó del dominio realista.' },
+        { text: 'A la izquierda nos espera la galería principal, donde se guardan sus reliquias.' },
+      ],
+    },
+    past: {
+      caption: 'En 1820 el zaguán recibía a caballo a los partidarios del Moto; aquí se dejaban monturas, ponchos y lanzas.',
+      lighting: 'candle',
+    },
+    map: { x: 30, y: 70 },
+  },
+  {
+    id: 'galeria-reliquias',
+    order: 3,
+    name: 'Galería Principal · Sala de Armas',
+    shortName: 'Galería',
+    level: 'Planta baja',
+    summary:
+      'Salón alargado con techo alto a dos aguas de vigas de madera y cañahueca, faroles hexagonales, cuadros y vitrinas con reliquias y medallas.',
+    image: `${IMG}/03-galeria.png`,
+    gallery: [`${IMG}/03b-galeria-techo.jpg`, `${IMG}/03c-galeria-vitrinas.jpg`],
+    panorama: { hfov: 88, floorRatio: 0.34, ceilingRatio: 0.16, radius: 6.5, initialPitch: 0 },
+    models: models('03-galeria'),
+    modelTransform: SPLAT_DEFAULT,
+    walkRadius: 2.6,
+    nav: [
+      { target: 'patio-mural', label: 'Salir al patio', u: 0.48, distance: 4.4 },
+      { target: 'dormitorio-historico', label: 'Dormitorio histórico', u: 0.86, distance: 2.8 },
+      { target: 'balcon-mirador', label: 'Subir al balcón', u: 0.16, distance: 3 },
+      { target: 'zaguan-recepcion', label: 'Volver al zaguán', u: 0.62, distance: 1.6 },
+    ],
+    hotspots: [
+      {
+        id: 'sable-belgrano',
+        title: 'El sable de Belgrano',
+        date: 'Guerra de la Independencia · c. 1817',
+        description:
+          'Entre las armas de la vitrina central destaca el sable que, según la tradición tarijeña, el general Manuel Belgrano obsequió al Moto Méndez en reconocimiento a su valor. Lo acompañan lanzas, espuelas y armas blancas usadas por los montoneros del valle.',
+        image: `${IMG}/03c-galeria-vitrinas.jpg`,
+        imagePosition: '45% 70%',
+        icon: 'sword',
+        at: { u: 0.5, v: 0.64 },
+      },
+      {
+        id: 'medallas',
+        title: 'Medallas y documentos',
+        date: 'Siglo XIX',
+        description:
+          'Las vitrinas laterales guardan condecoraciones, documentos y objetos personales que narran la vida del caudillo y su lucha por la independencia y la identidad tarijeña.',
+        image: `${IMG}/03-galeria.png`,
+        imagePosition: '70% 55%',
+        icon: 'medal',
+        at: { u: 0.74, v: 0.5 },
+      },
+      {
+        id: 'carga-montonera',
+        title: 'La carga de los montoneros',
+        date: 'Óleo conmemorativo',
+        description:
+          'El gran cuadro del fondo representa la carga de la caballería gaucha chapaca. Armados con lanzas y conocedores de cada quebrada, los montoneros hostigaron durante años a los ejércitos realistas.',
+        image: `${IMG}/03c-galeria-vitrinas.jpg`,
+        imagePosition: '50% 5%',
+        icon: 'mural',
+        at: { u: 0.49, v: 0.26 },
+      },
+      {
+        id: 'techo-canahueca',
+        title: 'Techo de vigas y cañahueca',
+        date: 'Arquitectura colonial',
+        description:
+          'La cubierta a dos aguas combina vigas de madera rolliza con un entramado de cañahueca amarrada, sobre el que se asienta el barro y la teja. Los faroles hexagonales evocan la iluminación de época.',
+        image: `${IMG}/03b-galeria-techo.jpg`,
+        imagePosition: '50% 15%',
+        icon: 'info',
+        at: { u: 0.5, v: 0.06 },
+      },
+    ],
+    guide: {
+      title: 'La sala de armas',
+      audio: `${AUDIO}/galeria-reliquias.mp3`,
+      cues: [
+        { text: 'Esta es la galería principal, el corazón del museo.' },
+        { text: 'Levanten la mirada: vigas de madera y cañahueca sostienen el techo a dos aguas, como en tiempos de la colonia.' },
+        { text: 'En la vitrina central se conservan armas de la independencia. La tradición cuenta que uno de estos sables fue un obsequio del general Manuel Belgrano al Moto Méndez.' },
+        { text: 'Al fondo, el óleo de la carga montonera recuerda a los gauchos chapacos que defendieron el valle, lanza en mano.' },
+        { text: 'Desde aquí pueden pasar al dormitorio, subir al balcón o salir al patio central.' },
+      ],
+    },
+    past: {
+      caption: 'Recreación: hacia 1820 esta sala era el gran salón de la casa, iluminado por velas de sebo y lleno de aperos, monturas y armas listas para el combate.',
+      lighting: 'candle',
+    },
+    map: { x: 48, y: 62 },
+  },
+  {
+    id: 'dormitorio-historico',
+    order: 4,
+    name: 'Dormitorio Histórico',
+    shortName: 'Dormitorio',
+    level: 'Planta baja',
+    summary:
+      'Habitación con arco de madera que conserva la cama rústica de Eustaquio «Moto» Méndez y la cama tallada del Compatriota Avilés.',
+    image: `${IMG}/04-dormitorio.png`,
+    panorama: { hfov: 110, floorRatio: 0.36, ceilingRatio: 0.08, radius: 5, initialPitch: -4 },
+    models: models('04-dormitorio'),
+    modelTransform: SPLAT_DEFAULT,
+    walkRadius: 1.6,
+    nav: [{ target: 'galeria-reliquias', label: 'Volver a la galería', u: 0.66, distance: 2.6 }],
+    hotspots: [
+      {
+        id: 'cama-moto',
+        title: 'La cama del Moto Méndez',
+        date: 'Primera mitad del s. XIX',
+        description:
+          'Sencilla cama de cuatro postes y tablillas de madera, de factura rústica y local. Refleja la austeridad con la que vivió el caudillo, que pasó sus últimos años en San Lorenzo, donde falleció en 1841.',
+        image: `${IMG}/04-dormitorio.png`,
+        imagePosition: '25% 50%',
+        icon: 'bed',
+        at: { u: 0.3, v: 0.46 },
+      },
+      {
+        id: 'cama-aviles',
+        title: 'Cama tallada del Compatriota Avilés',
+        date: 'Siglo XIX',
+        description:
+          'Frente a la cama del Moto, una cama de cabecera tallada con motivos vegetales y balaustres torneados, atribuida por la museografía al compatriota Avilés. Su ornamentación contrasta con la sencillez del lecho del caudillo.',
+        image: `${IMG}/04-dormitorio.png`,
+        imagePosition: '85% 60%',
+        icon: 'bed',
+        at: { u: 0.8, v: 0.56 },
+      },
+      {
+        id: 'arco-puerta',
+        title: 'Arco y puerta de madera',
+        date: 'Época colonial',
+        description:
+          'El vano en arco de medio punto, excavado en el grueso muro de adobe, conserva una puerta maciza de madera tallada a mano.',
+        image: `${IMG}/04-dormitorio.png`,
+        imagePosition: '65% 30%',
+        icon: 'info',
+        at: { u: 0.66, v: 0.3 },
+      },
+    ],
+    guide: {
+      title: 'El descanso del caudillo',
+      audio: `${AUDIO}/dormitorio-historico.mp3`,
+      cues: [
+        { text: 'Entramos en la habitación más íntima de la casa.' },
+        { text: 'A la izquierda, la cama rústica de cuatro postes que perteneció a Eustaquio Méndez.' },
+        { text: 'Su sencillez habla de un hombre del campo, que tras la guerra volvió a su tierra y a su gente.' },
+        { text: 'A la derecha, la cama tallada atribuida al compatriota Avilés, con sus balaustres torneados.' },
+        { text: 'Aquí, en San Lorenzo, el Moto Méndez vivió sus últimos años hasta su muerte en mil ochocientos cuarenta y uno.' },
+      ],
+    },
+    past: {
+      caption: 'Recreación: en 1820 la habitación tenía piso de tierra apisonada, un baúl de cuero, ponchos de lana y una vela sobre un taburete.',
+      lighting: 'candle',
+    },
+    map: { x: 70, y: 58 },
+  },
+  {
+    id: 'balcon-mirador',
+    order: 5,
+    name: 'Balcón Superior · Mirador',
+    shortName: 'Balcón',
+    level: 'Planta alta',
+    summary:
+      'Plataforma alta con piso de tablones y balaustrada torneada, con vista a las calles coloniales de San Lorenzo.',
+    image: `${IMG}/05-balcon.png`,
+    panorama: { hfov: 124, floorRatio: 0.3, ceilingRatio: 0.12, radius: 6, initialYaw: 10, initialPitch: -2 },
+    models: models('05-balcon'),
+    modelTransform: SPLAT_DEFAULT,
+    walkRadius: 1.2,
+    nav: [
+      { target: 'galeria-reliquias', label: 'Bajar a la galería', u: 0.14, distance: 1.8 },
+      { target: 'exterior-fachada', label: 'Ir a la calle', u: 0.5, distance: 2.2 },
+    ],
+    hotspots: [
+      {
+        id: 'balaustrada',
+        title: 'Balaustrada torneada',
+        date: 'Carpintería colonial',
+        description:
+          'Los balaustres de madera torneada y el piso de tablones son obra de carpinteros del valle. En fechas festivas, el balcón se adorna con guirnaldas de flores, como las que se ven en la fotografía.',
+        image: `${IMG}/05-balcon.png`,
+        imagePosition: '60% 70%',
+        icon: 'info',
+        at: { u: 0.6, v: 0.62 },
+      },
+      {
+        id: 'vista-san-lorenzo',
+        title: 'Las calles de San Lorenzo',
+        date: 'Pueblo colonial',
+        description:
+          'Desde el mirador se aprecian los tejados de teja y las casas encaladas del casco antiguo de San Lorenzo, a pocos kilómetros de la ciudad de Tarija. El pueblo es famoso por la fiesta de San Lorenzo y sus danzantes chunchos.',
+        image: `${IMG}/05-balcon.png`,
+        imagePosition: '75% 30%',
+        icon: 'eye',
+        at: { u: 0.72, v: 0.24 },
+      },
+      {
+        id: 'cerros-valle',
+        title: 'Los cerros del valle',
+        date: 'Paisaje chapaco',
+        description:
+          'Al fondo asoman las serranías que rodean el valle central de Tarija: el territorio que los montoneros conocían palmo a palmo y que convirtieron en su mejor aliado.',
+        image: `${IMG}/05-balcon.png`,
+        imagePosition: '50% 20%',
+        icon: 'tree',
+        at: { u: 0.5, v: 0.17 },
+      },
+    ],
+    guide: {
+      title: 'El mirador del pueblo',
+      audio: `${AUDIO}/balcon-mirador.mp3`,
+      cues: [
+        { text: 'Hemos subido al balcón, el mirador de la casa.' },
+        { text: 'Sientan los tablones bajo los pies y la balaustrada torneada que enmarca la vista.' },
+        { text: 'Desde aquí se dominan las calles coloniales de San Lorenzo y sus tejados de teja.' },
+        { text: 'Al fondo, los cerros del valle: el territorio que los montoneros conocían palmo a palmo.' },
+        { text: 'Bajemos ahora para descubrir el patio central de la casa.' },
+      ],
+    },
+    past: {
+      caption: 'Recreación: en 1820 desde aquí se vigilaba el camino; un jinete al galope anunciaba la llegada de las tropas.',
+      lighting: 'daylight',
+    },
+    map: { x: 22, y: 60 },
+  },
+  {
+    id: 'patio-mural',
+    order: 6,
+    name: 'Patio Central, Horno y Mural',
+    shortName: 'Patio',
+    level: 'Patio',
+    summary:
+      'Patio empedrado con árbol centenario, horno tradicional de barro revestido en teja y corredor con el gran mural tallado en madera.',
+    image: `${IMG}/06-patio.png`,
+    gallery: [`${IMG}/06b-mural.png`, `${IMG}/06c-horno.png`],
+    panorama: { hfov: 96, floorRatio: 0.28, ceilingRatio: 0.2, radius: 8, initialPitch: 4 },
+    models: models('06-patio'),
+    modelTransform: SPLAT_DEFAULT,
+    walkRadius: 3,
+    nav: [
+      { target: 'jardin-pozo', label: 'Jardín y pozo', u: 0.86, distance: 3.6 },
+      { target: 'galeria-reliquias', label: 'Volver a la galería', u: 0.08, distance: 2.6 },
+    ],
+    hotspots: [
+      {
+        id: 'arbol-centenario',
+        title: 'El árbol centenario',
+        date: 'Más de un siglo de historia',
+        description:
+          'Un molle de tronco retorcido da sombra al patio empedrado. Testigo silencioso de generaciones, es el punto de encuentro de la casa y uno de sus rincones más fotografiados.',
+        image: `${IMG}/06-patio.png`,
+        imagePosition: '40% 35%',
+        icon: 'tree',
+        at: { u: 0.42, v: 0.32 },
+      },
+      {
+        id: 'horno-barro',
+        title: 'Horno de barro',
+        date: 'Tradición chapaca',
+        description:
+          'El horno de barro, con su cúpula revestida de fragmentos de teja, es el alma de la cocina chapaca: en él se hornean el pan casero, los rosquetes y las empanadas blanqueadas de las fiestas del valle.',
+        image: `${IMG}/06c-horno.png`,
+        imagePosition: '40% 50%',
+        icon: 'flame',
+        at: { u: 0.15, v: 0.64 },
+      },
+      {
+        id: 'mural-tallado',
+        title: 'El gran mural tallado',
+        date: 'Relieve contemporáneo',
+        description:
+          'En el corredor, un gran relieve narra la vida del Moto Méndez: la carga de la caballería montonera, su rostro tras los barrotes del cautiverio, la casa con su balcón y su muerte en San Lorenzo, con un crucifijo entre las manos.',
+        image: `${IMG}/06b-mural.png`,
+        imagePosition: '50% 50%',
+        icon: 'mural',
+        at: { u: 0.66, v: 0.64 },
+      },
+    ],
+    guide: {
+      title: 'El patio de la memoria',
+      audio: `${AUDIO}/patio-mural.mp3`,
+      cues: [
+        { text: 'Salimos al patio central, empedrado con piedra de río.' },
+        { text: 'El árbol centenario da sombra a todo el conjunto, como lo ha hecho durante generaciones.' },
+        { text: 'A la izquierda, el horno de barro revestido en teja, donde se hornean el pan y los rosquetes chapacos.' },
+        { text: 'En el corredor, el gran mural tallado narra la vida del Moto: la carga montonera, el cautiverio y su muerte en esta casa.' },
+        { text: 'Sigamos hacia el jardín posterior, donde nos espera el antiguo pozo.' },
+      ],
+    },
+    past: {
+      caption: 'Recreación: en 1820 el patio era el centro de la vida doméstica; el horno humeaba al alba y los caballos descansaban a la sombra.',
+      lighting: 'daylight',
+    },
+    map: { x: 56, y: 36 },
+  },
+  {
+    id: 'jardin-pozo',
+    order: 7,
+    name: 'Jardín Posterior y Pozo',
+    shortName: 'Jardín',
+    level: 'Jardín',
+    summary:
+      'Área verde con higuera, pozo circular de piedra con estructura de madera y siluetas folclóricas chapacas.',
+    image: `${IMG}/07-jardin-pozo.png`,
+    panorama: { hfov: 128, floorRatio: 0.26, ceilingRatio: 0.24, radius: 8, initialYaw: 4, initialPitch: 2 },
+    models: models('07-jardin-pozo'),
+    modelTransform: SPLAT_DEFAULT,
+    walkRadius: 3,
+    nav: [
+      { target: 'patio-mural', label: 'Volver al patio', u: 0.86, distance: 3 },
+      { target: 'exterior-fachada', label: 'Salir a la calle', u: 0.1, distance: 3.2 },
+    ],
+    hotspots: [
+      {
+        id: 'pozo',
+        title: 'El pozo de piedra',
+        date: 'Época colonial',
+        description:
+          'Pozo circular de piedra con su estructura de madera para la roldana. Antes del agua potable, proveía a la casa de agua para beber, cocinar y regar la huerta.',
+        image: `${IMG}/07-jardin-pozo.png`,
+        imagePosition: '62% 70%',
+        icon: 'well',
+        at: { u: 0.62, v: 0.72 },
+      },
+      {
+        id: 'higuera',
+        title: 'La higuera',
+        date: 'Huerta tradicional',
+        description:
+          'La higuera es infaltable en las casas del valle chapaco. Sus frutos se comían frescos o se convertían en dulces y arropes caseros.',
+        image: `${IMG}/07-jardin-pozo.png`,
+        imagePosition: '50% 30%',
+        icon: 'tree',
+        at: { u: 0.5, v: 0.3 },
+      },
+      {
+        id: 'siluetas-chapacas',
+        title: 'Siluetas folclóricas chapacas',
+        date: 'Identidad tarijeña',
+        description:
+          'Las siluetas pintadas representan al chapaco con sombrero y poncho y a la chapaca con su pollera, bailando la cueca tarijeña: un homenaje a la música, la copla y la alegría del valle.',
+        image: `${IMG}/07-jardin-pozo.png`,
+        imagePosition: '15% 60%',
+        icon: 'info',
+        at: { u: 0.2, v: 0.6 },
+      },
+    ],
+    guide: {
+      title: 'El jardín chapaco',
+      audio: `${AUDIO}/jardin-pozo.mp3`,
+      cues: [
+        { text: 'Llegamos al jardín posterior, un rincón verde y sereno.' },
+        { text: 'La higuera y el pozo de piedra recuerdan la vida cotidiana de una casa de campo del valle.' },
+        { text: 'Las siluetas pintadas rinden homenaje al chapaco y la chapaca, a la cueca y a la copla tarijeña.' },
+        { text: 'Así termina nuestro recorrido por la casa del Moto Méndez, héroe de la independencia y orgullo de Tarija.' },
+        { text: 'Gracias por acompañarnos. Recuerden: San Lorenzo te conquista.' },
+      ],
+    },
+    past: {
+      caption: 'Recreación: en 1820 aquí estaba la huerta familiar, con maíz, higueras y el pozo como única fuente de agua.',
+      lighting: 'daylight',
+    },
+    map: { x: 80, y: 18 },
+  },
+]
+
+export const SPACES_BY_ID: Record<SpaceId, MotoMendezSpace> = Object.fromEntries(
+  MOTO_MENDEZ_SPACES.map((s) => [s.id, s]),
+) as Record<SpaceId, MotoMendezSpace>
+
+export const INITIAL_SPACE: SpaceId = 'exterior-fachada'
+
+/** Conexiones únicas para dibujar el mapa del recorrido. */
+export const MAP_LINKS: [SpaceId, SpaceId][] = (() => {
+  const seen = new Set<string>()
+  const links: [SpaceId, SpaceId][] = []
+  for (const s of MOTO_MENDEZ_SPACES) {
+    for (const n of s.nav) {
+      const key = [s.id, n.target].sort().join('|')
+      if (!seen.has(key)) {
+        seen.add(key)
+        links.push([s.id, n.target])
+      }
+    }
+  }
+  return links
+})()

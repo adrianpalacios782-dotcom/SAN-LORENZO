@@ -1,0 +1,1334 @@
+import * as THREE from 'three'
+import { StereoEffect } from 'three/examples/jsm/effects/StereoEffect.js'
+import type {
+  InfoHotspot,
+  ModelSource,
+  MotoMendezSpace,
+  NavHotspot,
+  PanoramaConfig,
+  SpaceId,
+} from '../../data/motoMendezSpaces'
+import { iconSvg } from './icons'
+
+/**
+ * Motor 3D de la Casa del Moto Méndez.
+ *
+ * - Intenta cargar un Gaussian Splat (.spz / .ply vía @sparkjsdev/spark) o un .glb.
+ * - Si no existe, construye automáticamente un «entorno fotográfico inmersivo»:
+ *   la foto real se proyecta sobre una superficie curva con suelo, muro y techo
+ *   (profundidad + paralaje al desplazarse) envuelta en un fondo 360° difuminado.
+ * - Controles: arrastre, pellizco, rueda, teclado, joystick, giroscopio,
+ *   WebXR (immersive-vr) y modo gafas estéreo (cardboard) con selección por mirada.
+ */
+
+export type RenderMode = 'panorama' | 'splat' | 'glb'
+
+export interface EngineEvents {
+  onNavigate: (target: SpaceId) => void
+  onHotspot: (hotspot: InfoHotspot) => void
+  onRenderMode: (mode: RenderMode) => void
+  onImmersiveChange: (mode: 'none' | 'xr' | 'cardboard') => void
+}
+
+const EYE_HEIGHT = 1.6
+const DEG = Math.PI / 180
+const GAZE_DWELL = 1.6 // segundos mirando un punto para activarlo en VR
+const MOVE_SPEED = 1.5 // m/s
+
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+
+/* -------------------------------------------------------------------------- */
+/*  Superficie fotográfica con profundidad (modo de respaldo)                  */
+/* -------------------------------------------------------------------------- */
+
+interface ProfilePoint {
+  r: number
+  y: number
+  s: number
+}
+
+/**
+ * Perfil (radio, altura) de la superficie: suelo → esquina redondeada → muro →
+ * esquina → techo. Se revoluciona en el ángulo horizontal que cubre la foto.
+ */
+class PhotoSurface {
+  private pts: ProfilePoint[] = []
+  private total = 0
+  readonly hfov: number
+
+  constructor(
+    readonly cfg: PanoramaConfig,
+    aspect: number,
+  ) {
+    const R = cfg.radius
+    this.hfov = cfg.hfov * DEG
+    const L = (R * this.hfov) / aspect
+    let Lf = Math.min(cfg.floorRatio * L, R - 1.1)
+    let Lc = Math.min(cfg.ceilingRatio * L, R - 1.1)
+    let Lw = L - Lf - Lc
+    if (Lw < 2) {
+      const k = (L - 2) / (Lf + Lc)
+      Lf *= k
+      Lc *= k
+      Lw = 2
+    }
+    const floorY = -EYE_HEIGHT
+    const top = floorY + Lw
+    const rc = Math.min(1.1, Lf * 0.45, Lw * 0.25)
+    const rc2 = Math.min(1.1, Lc * 0.45, Lw * 0.25)
+
+    const raw: { r: number; y: number }[] = []
+    raw.push({ r: R - Lf, y: floorY })
+    raw.push({ r: R - rc, y: floorY })
+    for (let i = 1; i <= 10; i++) {
+      const a = -Math.PI / 2 + (i / 10) * (Math.PI / 2)
+      raw.push({ r: R - rc + rc * Math.cos(a), y: floorY + rc + rc * Math.sin(a) })
+    }
+    raw.push({ r: R, y: top - rc2 })
+    if (Lc > 0.05) {
+      for (let i = 1; i <= 10; i++) {
+        const a = (i / 10) * (Math.PI / 2)
+        raw.push({ r: R - rc2 + rc2 * Math.cos(a), y: top - rc2 + rc2 * Math.sin(a) })
+      }
+      raw.push({ r: R - Lc, y: top })
+    }
+    let s = 0
+    raw.forEach((p, i) => {
+      if (i > 0) s += Math.hypot(p.r - raw[i - 1].r, p.y - raw[i - 1].y)
+      this.pts.push({ ...p, s })
+    })
+    this.total = s
+  }
+
+  /** t: 0 = borde inferior de la foto, 1 = borde superior. */
+  profile(t: number): { r: number; y: number } {
+    const target = clamp(t, 0, 1) * this.total
+    for (let i = 1; i < this.pts.length; i++) {
+      const b = this.pts[i]
+      if (b.s >= target) {
+        const a = this.pts[i - 1]
+        const k = (target - a.s) / Math.max(1e-6, b.s - a.s)
+        return { r: a.r + (b.r - a.r) * k, y: a.y + (b.y - a.y) * k }
+      }
+    }
+    const last = this.pts[this.pts.length - 1]
+    return { r: last.r, y: last.y }
+  }
+
+  /** Punto 3D a partir de coordenadas de foto (u, v con origen arriba-izquierda). */
+  point(u: number, vTop: number, inset = 1): THREE.Vector3 {
+    const { r, y } = this.profile(1 - vTop)
+    const theta = (u - 0.5) * this.hfov
+    return new THREE.Vector3(Math.sin(theta) * r * inset, y, -Math.cos(theta) * r * inset)
+  }
+
+  buildGeometry(segU = 96, segV = 96): THREE.BufferGeometry {
+    const positions: number[] = []
+    const uvs: number[] = []
+    const indices: number[] = []
+    for (let j = 0; j <= segV; j++) {
+      const t = j / segV
+      const { r, y } = this.profile(t)
+      for (let i = 0; i <= segU; i++) {
+        const u = i / segU
+        const theta = (u - 0.5) * this.hfov
+        positions.push(Math.sin(theta) * r, y, -Math.cos(theta) * r)
+        uvs.push(u, t)
+      }
+    }
+    const row = segU + 1
+    for (let j = 0; j < segV; j++) {
+      for (let i = 0; i < segU; i++) {
+        const a = j * row + i
+        const b = a + 1
+        const c = a + row
+        const d = c + 1
+        indices.push(a, b, c, b, d, c)
+      }
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+    g.setIndex(indices)
+    return g
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Material con «viaje al pasado» (sepia, luz de vela, grano)                */
+/* -------------------------------------------------------------------------- */
+
+const gradeVertex = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`
+
+const gradeFragment = /* glsl */ `
+  uniform sampler2D map;
+  uniform float uPast;
+  uniform float uCandle;
+  uniform float uTime;
+  uniform float uFeather;
+  uniform float uOpacity;
+  varying vec2 vUv;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+  void main() {
+    vec4 tex = texture2D(map, vUv);
+    vec3 col = tex.rgb;
+
+    float l = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 sepia = vec3(l * 1.08 + 0.03, l * 0.9 + 0.015, l * 0.66);
+    vec3 past = mix(col, sepia, 0.7);
+    float flick = 0.93 + 0.05 * sin(uTime * 6.3 + sin(uTime * 11.7)) + 0.02 * sin(uTime * 23.0);
+    past *= mix(vec3(1.0), vec3(1.16, 0.96, 0.72) * flick, uCandle);
+    past = (past - 0.5) * 1.06 + 0.5;
+    past += (hash(vUv * vec2(1733.0, 911.0) + fract(uTime)) - 0.5) * 0.045;
+    col = mix(col, max(past, 0.0), uPast);
+
+    float a = 1.0;
+    if (uFeather > 0.0) {
+      a = smoothstep(0.0, uFeather, vUv.x) * smoothstep(1.0, 1.0 - uFeather, vUv.x)
+        * smoothstep(0.0, uFeather * 0.35, vUv.y) * smoothstep(1.0, 1.0 - uFeather * 0.6, vUv.y);
+    }
+    gl_FragColor = vec4(col, a * uOpacity);
+    #include <colorspace_fragment>
+  }
+`
+
+function createGradeMaterial(map: THREE.Texture, feather: number, side: THREE.Side = THREE.FrontSide) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      map: { value: map },
+      uPast: { value: 0 },
+      uCandle: { value: 0 },
+      uTime: { value: 0 },
+      uFeather: { value: feather },
+      uOpacity: { value: 1 },
+    },
+    vertexShader: gradeVertex,
+    fragmentShader: gradeFragment,
+    transparent: feather > 0,
+    depthWrite: feather === 0,
+    side,
+  })
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Utilidades de texturas                                                     */
+/* -------------------------------------------------------------------------- */
+
+/** Fondo 360° difuminado generado desde la propia foto (sin ctx.filter: compatible con Safari). */
+function createBackdropTexture(img: CanvasImageSource & { width: number; height: number }, hfovDeg: number) {
+  const W = 1024
+  const H = 512
+  const c = document.createElement('canvas')
+  c.width = W
+  c.height = H
+  const ctx = c.getContext('2d')!
+  ctx.drawImage(img, 0, 0, W, H)
+  const span = clamp((W * hfovDeg) / 360, 120, W)
+  const y0 = H * 0.2
+  const h = H * 0.6
+  const x0 = W / 2 - span / 2
+  // Copias espejadas alrededor para un horizonte continuo.
+  for (let k = -4; k <= 4; k++) {
+    const x = x0 + k * span
+    if (x > W || x + span < 0) continue
+    ctx.save()
+    if (k % 2 !== 0) {
+      ctx.translate(x + span, 0)
+      ctx.scale(-1, 1)
+      ctx.drawImage(img, 0, y0, span, h)
+    } else {
+      ctx.drawImage(img, x, y0, span, h)
+    }
+    ctx.restore()
+  }
+  // Desenfoque por submuestreo.
+  const small = document.createElement('canvas')
+  small.width = 40
+  small.height = 20
+  const sctx = small.getContext('2d')!
+  sctx.imageSmoothingEnabled = true
+  sctx.drawImage(c, 0, 0, small.width, small.height)
+  ctx.clearRect(0, 0, W, H)
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(small, 0, 0, W, H)
+  // Oscurecer ligeramente para que la foto principal destaque.
+  ctx.fillStyle = 'rgba(20, 10, 6, 0.28)'
+  ctx.fillRect(0, 0, W, H)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+function createMarkerTexture(kind: 'info' | 'nav') {
+  const c = document.createElement('canvas')
+  c.width = c.height = 128
+  const ctx = c.getContext('2d')!
+  ctx.beginPath()
+  ctx.arc(64, 64, 54, 0, Math.PI * 2)
+  ctx.fillStyle = kind === 'info' ? 'rgba(42, 20, 14, 0.82)' : 'rgba(107, 30, 46, 0.85)'
+  ctx.fill()
+  ctx.lineWidth = 7
+  ctx.strokeStyle = '#e2bd73'
+  ctx.stroke()
+  ctx.fillStyle = '#f3e6cf'
+  ctx.font = 'bold 64px system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(kind === 'info' ? 'i' : '➜', 64, 68)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const words = text.split(/\s+/)
+  const lines: string[] = []
+  let line = ''
+  for (const w of words) {
+    const test = line ? `${line} ${w}` : w
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines.push(line)
+      line = w
+    } else line = test
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Motor                                                                      */
+/* -------------------------------------------------------------------------- */
+
+interface LabelEntry {
+  el: HTMLButtonElement
+  world: THREE.Vector3
+}
+
+interface Target {
+  object: THREE.Object3D
+  activate: () => void
+}
+
+export class MotoMendezEngine {
+  readonly renderer: THREE.WebGLRenderer
+  private scene = new THREE.Scene()
+  private camera: THREE.PerspectiveCamera
+  private rig = new THREE.Group()
+  private clock = new THREE.Clock()
+  private stereo: StereoEffect
+  private raycaster = new THREE.Raycaster()
+
+  private spaceGroup: THREE.Group | null = null
+  private markers = new THREE.Group()
+  private dust: THREE.Points
+  private reticle: THREE.Group
+  private reticleFill: THREE.Mesh
+  private infoPanel: THREE.Mesh | null = null
+
+  private textureCache = new Map<string, Promise<THREE.Texture>>()
+  private backdropCache = new Map<string, THREE.Texture>()
+  private existsCache = new Map<string, Promise<boolean>>()
+  private gradeMaterials: THREE.ShaderMaterial[] = []
+  private markerTextures = { info: createMarkerTexture('info'), nav: createMarkerTexture('nav') }
+  private sparkRenderer: THREE.Object3D | null = null
+
+  private space: MotoMendezSpace | null = null
+  private surface: PhotoSurface | null = null
+  private mode: RenderMode = 'panorama'
+  private modelIsPast = false
+  private loadToken = 0
+  private labels: LabelEntry[] = []
+  private targets: Target[] = []
+  private navRings: THREE.Mesh[] = []
+
+  // Estado de cámara/controles
+  private yaw = 0
+  private pitch = 0
+  private lookVel = new THREE.Vector2()
+  private move = new THREE.Vector2()
+  private keys = new Set<string>()
+  private pointers = new Map<number, { x: number; y: number }>()
+  private tap = { x: 0, y: 0, t: 0, moved: false, multi: false }
+  private pinch = { dist: 0, fov: 70 }
+  private lastMoveT = 0
+  private walkRadius = 2
+
+  // Giroscopio
+  private gyroEnabled = false
+  private gyroQ = new THREE.Quaternion()
+  private gyroAlign: THREE.Quaternion | null = null
+  private gyroHasData = false
+  private screenOrient = 0
+
+  // Pasado
+  private pastTarget = 0
+  private pastValue = 0
+  private candle = 0
+  private time = 0
+
+  // Inmersivo
+  private immersive: 'none' | 'xr' | 'cardboard' = 'none'
+  private gaze = { target: null as Target | null, t: 0 }
+
+  private resizeObs: ResizeObserver
+  private disposed = false
+  private tmpV = new THREE.Vector3()
+  private tmpV2 = new THREE.Vector3()
+
+  constructor(
+    private container: HTMLElement,
+    private labelLayer: HTMLElement,
+    private events: EngineEvents,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.xr.enabled = true
+    this.renderer.setClearColor(0x140b08)
+    const canvas = this.renderer.domElement
+    canvas.style.display = 'block'
+    canvas.style.width = '100%'
+    canvas.style.height = '100%'
+    canvas.style.touchAction = 'none'
+    canvas.style.transition = 'filter 700ms ease'
+    container.appendChild(canvas)
+
+    this.camera = new THREE.PerspectiveCamera(72, 1, 0.05, 200)
+    this.camera.rotation.order = 'YXZ'
+    this.rig.add(this.camera)
+    this.scene.add(this.rig)
+    this.scene.add(this.markers)
+    this.scene.background = new THREE.Color(0x140b08)
+
+    // Luces para modelos .glb (no afectan a los materiales fotográficos).
+    this.scene.add(new THREE.HemisphereLight(0xfff1dc, 0x3a2418, 1.4))
+    const sun = new THREE.DirectionalLight(0xffe2b8, 1.6)
+    sun.position.set(4, 8, 3)
+    this.scene.add(sun)
+
+    this.stereo = new StereoEffect(this.renderer)
+    this.dust = this.createDust()
+    this.scene.add(this.dust)
+    const ret = this.createReticle()
+    this.reticle = ret.group
+    this.reticleFill = ret.fill
+    this.camera.add(this.reticle)
+
+    this.bindInput()
+    this.bindXR()
+
+    this.resizeObs = new ResizeObserver(() => this.resize())
+    this.resizeObs.observe(container)
+    this.resize()
+    this.renderer.setAnimationLoop(() => this.tick())
+  }
+
+  /* ------------------------------ Carga de salas ----------------------------- */
+
+  /** Carga un ambiente. Muestra la foto inmersiva al instante y, si existe, sustituye por el modelo 3D. */
+  async loadSpace(space: MotoMendezSpace, past: boolean): Promise<RenderMode> {
+    const token = ++this.loadToken
+    this.space = space
+    this.pastTarget = past ? 1 : 0
+    this.candle = space.past.lighting === 'candle' ? 1 : 0
+    this.closeInfoPanel()
+
+    const texture = await this.loadTexture(space.image)
+    if (token !== this.loadToken || this.disposed) return this.mode
+
+    this.clearSpace()
+    this.modelIsPast = false
+    const group = new THREE.Group()
+    this.spaceGroup = group
+    this.scene.add(group)
+
+    // --- Entorno fotográfico de respaldo (siempre se construye: aparece de inmediato) ---
+    const img = texture.image as HTMLImageElement
+    const aspect = img.width / img.height
+    this.surface = new PhotoSurface(space.panorama, aspect)
+    const photoMat = createGradeMaterial(texture, 0.07)
+    const photo = new THREE.Mesh(this.surface.buildGeometry(), photoMat)
+    photo.name = 'photo'
+    photo.renderOrder = 1
+    const backdropTex = this.getBackdrop(space.image, img, space.panorama.hfov)
+    const backMat = createGradeMaterial(backdropTex, 0, THREE.DoubleSide)
+    const backdrop = new THREE.Mesh(new THREE.SphereGeometry(60, 48, 24), backMat)
+    backdrop.name = 'backdrop'
+    backdrop.scale.x = -1
+    backdrop.rotation.y = -Math.PI / 2
+    const panoGroup = new THREE.Group()
+    panoGroup.name = 'panorama'
+    panoGroup.add(backdrop, photo)
+    group.add(panoGroup)
+    this.gradeMaterials = [photoMat, backMat]
+
+    this.walkRadius = space.walkRadius ?? 2
+    this.resetView(space)
+    this.buildHotspots(space)
+    this.setMode('panorama')
+
+    // --- Modelo 3D (Gaussian Splat / GLB) si está disponible ---
+    void this.tryUpgradeToModel(space, past, token, panoGroup)
+    this.preloadNeighbors(space)
+    return this.mode
+  }
+
+  private async tryUpgradeToModel(space: MotoMendezSpace, past: boolean, token: number, panoGroup: THREE.Group) {
+    const candidates: ModelSource[] = past ? [...space.models.past, ...space.models.present] : space.models.present
+    for (const src of candidates) {
+      if (token !== this.loadToken) return
+      if (!(await this.exists(src.url))) continue
+      try {
+        const obj = await this.loadModel(src)
+        if (token !== this.loadToken || !this.spaceGroup) {
+          disposeObject(obj)
+          return
+        }
+        const tr = space.modelTransform
+        if (tr?.position) obj.position.set(...tr.position)
+        if (tr?.scale) obj.scale.setScalar(tr.scale)
+        if (src.format !== 'glb' && tr?.rotation) obj.rotation.set(...tr.rotation)
+        obj.name = 'model'
+        this.modelIsPast = space.models.past.includes(src)
+        this.spaceGroup.add(obj)
+        panoGroup.visible = false
+        this.walkRadius = Math.max(this.walkRadius, 4)
+        this.setMode(src.format === 'glb' ? 'glb' : 'splat')
+        this.buildHotspots(space)
+        return
+      } catch (err) {
+        console.warn(`[MotoMendezVR] No se pudo cargar ${src.url}, se usa la foto inmersiva.`, err)
+      }
+    }
+  }
+
+  private async loadModel(src: ModelSource): Promise<THREE.Object3D> {
+    if (src.format === 'glb') {
+      const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
+      const gltf = await new GLTFLoader().loadAsync(src.url)
+      return gltf.scene
+    }
+    const spark = await import('@sparkjsdev/spark')
+    if (!this.sparkRenderer) {
+      this.sparkRenderer = new spark.SparkRenderer({ renderer: this.renderer })
+      this.scene.add(this.sparkRenderer)
+    }
+    const atlasKey = import.meta.env.VITE_ATLAS_API_KEY?.trim()
+    const isAtlasRemote = src.url.startsWith('https://') && /atlas/i.test(src.url)
+    const mesh = new spark.SplatMesh({
+      url: src.url,
+      ...(atlasKey && isAtlasRemote ? { requestHeader: { Authorization: `Bearer ${atlasKey}` } } : {}),
+    })
+    await mesh.initialized
+    return mesh
+  }
+
+  /** Comprueba si un archivo existe de verdad (evita el fallback SPA que devuelve index.html). */
+  private exists(url: string): Promise<boolean> {
+    let p = this.existsCache.get(url)
+    if (!p) {
+      p = fetch(url, { method: 'HEAD', cache: 'no-cache' })
+        .then((r) => r.ok && !(r.headers.get('content-type') ?? '').includes('text/html'))
+        .catch(() => false)
+      this.existsCache.set(url, p)
+    }
+    return p
+  }
+
+  private loadTexture(url: string): Promise<THREE.Texture> {
+    let p = this.textureCache.get(url)
+    if (!p) {
+      p = new THREE.TextureLoader().loadAsync(url).then((t) => {
+        t.colorSpace = THREE.SRGBColorSpace
+        t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy())
+        t.generateMipmaps = true
+        t.minFilter = THREE.LinearMipmapLinearFilter
+        return t
+      })
+      p.catch(() => this.textureCache.delete(url))
+      this.textureCache.set(url, p)
+    }
+    return p
+  }
+
+  private getBackdrop(url: string, img: HTMLImageElement, hfov: number) {
+    let t = this.backdropCache.get(url)
+    if (!t) {
+      t = createBackdropTexture(img, hfov)
+      this.backdropCache.set(url, t)
+    }
+    return t
+  }
+
+  private preloadNeighbors(space: MotoMendezSpace) {
+    // Precarga silenciosa de las fotos de las salas conectadas.
+    const run = () =>
+      space.nav.forEach((n) => {
+        const url = this.imageFor(n.target)
+        if (url) this.loadTexture(url).catch(() => undefined)
+      })
+    if ('requestIdleCallback' in window) window.requestIdleCallback(run)
+    else setTimeout(run, 800)
+  }
+
+  private neighborImages = new Map<SpaceId, string>()
+  /** Registro de imágenes de salas para la precarga (lo llena el componente). */
+  registerSpaces(spaces: MotoMendezSpace[]) {
+    spaces.forEach((s) => this.neighborImages.set(s.id, s.image))
+  }
+  private imageFor(id: SpaceId) {
+    return this.neighborImages.get(id) ?? ''
+  }
+
+  private clearSpace() {
+    this.clearHotspots()
+    if (this.spaceGroup) {
+      this.scene.remove(this.spaceGroup)
+      disposeObject(this.spaceGroup, true)
+      this.spaceGroup = null
+    }
+    this.gradeMaterials = []
+  }
+
+  private setMode(mode: RenderMode) {
+    this.mode = mode
+    this.applyCanvasGrade()
+    this.events.onRenderMode(mode)
+  }
+
+  private resetView(space: MotoMendezSpace) {
+    this.yaw = -(space.panorama.initialYaw ?? 0) * DEG
+    this.pitch = (space.panorama.initialPitch ?? 0) * DEG
+    this.rig.position.set(0, this.immersive === 'xr' ? -EYE_HEIGHT : 0, 0)
+    this.lookVel.set(0, 0)
+    this.gyroAlign = null
+  }
+
+  /* -------------------------------- Hotspots -------------------------------- */
+
+  private hotspotWorld(h: InfoHotspot): THREE.Vector3 {
+    if (this.mode !== 'panorama' && h.position3d) return new THREE.Vector3(...h.position3d)
+    return this.surface ? this.surface.point(h.at.u, h.at.v, 0.94) : new THREE.Vector3(0, 0, -4)
+  }
+
+  private navWorld(n: NavHotspot): THREE.Vector3 {
+    if (this.mode !== 'panorama' && n.position3d) return new THREE.Vector3(...n.position3d)
+    const hfov = (this.space?.panorama.hfov ?? 90) * DEG
+    const theta = (n.u - 0.5) * hfov
+    const d = n.distance ?? 3
+    return new THREE.Vector3(Math.sin(theta) * d, -EYE_HEIGHT + 0.03, -Math.cos(theta) * d)
+  }
+
+  private buildHotspots(space: MotoMendezSpace) {
+    this.clearHotspots()
+    const ringGeo = new THREE.RingGeometry(0.26, 0.34, 48)
+    const discGeo = new THREE.CircleGeometry(0.22, 40)
+
+    for (const n of space.nav) {
+      const pos = this.navWorld(n)
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0xe2bd73, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide })
+      const ring = new THREE.Mesh(ringGeo, ringMat)
+      ring.rotation.x = -Math.PI / 2
+      ring.position.copy(pos)
+      ring.renderOrder = 5
+      const disc = new THREE.Mesh(
+        discGeo,
+        new THREE.MeshBasicMaterial({ color: 0x6b1e2e, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide }),
+      )
+      disc.position.z = -0.001
+      ring.add(disc)
+      this.markers.add(ring)
+      this.navRings.push(ring)
+      const activate = () => this.events.onNavigate(n.target)
+      this.targets.push({ object: ring, activate })
+
+      const sprite = this.makeSprite('nav', pos.clone().add(new THREE.Vector3(0, 0.55, 0)), 0.32)
+      this.targets.push({ object: sprite, activate })
+
+      const labelPos = pos.clone().add(new THREE.Vector3(0, 0.35, 0))
+      this.addLabel(
+        `<span class="mm-nav-dot">${iconSvg('arrow', 14)}</span><span class="mm-label">${escapeHtml(n.label)}</span>`,
+        'mm-hotspot mm-hotspot--nav',
+        labelPos,
+        activate,
+        `Ir a ${n.label}`,
+      )
+    }
+
+    for (const h of space.hotspots) {
+      const pos = this.hotspotWorld(h)
+      const activate = () => this.activateInfo(h)
+      const sprite = this.makeSprite('info', pos, 0.045 * pos.length())
+      this.targets.push({ object: sprite, activate })
+      this.addLabel(
+        `<span class="mm-pulse"></span><span class="mm-dot">${iconSvg(h.icon, 16)}</span><span class="mm-label">${escapeHtml(h.title)}</span>`,
+        'mm-hotspot mm-hotspot--info',
+        pos,
+        activate,
+        h.title,
+      )
+    }
+    this.updateMarkerVisibility()
+  }
+
+  private makeSprite(kind: 'info' | 'nav', pos: THREE.Vector3, scale: number) {
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: this.markerTextures[kind], transparent: true, depthTest: false, depthWrite: false }),
+    )
+    sprite.position.copy(pos)
+    sprite.scale.setScalar(scale)
+    sprite.renderOrder = 10
+    sprite.userData.immersiveOnly = true
+    this.markers.add(sprite)
+    return sprite
+  }
+
+  private addLabel(html: string, className: string, world: THREE.Vector3, onClick: () => void, aria: string) {
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.className = className
+    el.innerHTML = html
+    el.setAttribute('aria-label', aria)
+    el.addEventListener('click', (e) => {
+      e.stopPropagation()
+      onClick()
+    })
+    el.addEventListener('pointerdown', (e) => e.stopPropagation())
+    this.labelLayer.appendChild(el)
+    this.labels.push({ el, world })
+  }
+
+  private clearHotspots() {
+    this.labels.forEach((l) => l.el.remove())
+    this.labels = []
+    this.targets = []
+    this.navRings = []
+    for (const child of [...this.markers.children]) {
+      this.markers.remove(child)
+      child.traverse((o) => {
+        const m = o as THREE.Mesh
+        m.geometry?.dispose()
+        const mat = m.material as THREE.Material | undefined
+        mat?.dispose()
+      })
+    }
+  }
+
+  private activateInfo(h: InfoHotspot) {
+    if (this.immersive === 'xr') this.showInfoPanel(h)
+    else this.events.onHotspot(h)
+  }
+
+  /** Panel informativo 3D para visores WebXR (donde el DOM no es visible). */
+  private showInfoPanel(h: InfoHotspot) {
+    this.closeInfoPanel()
+    const c = document.createElement('canvas')
+    c.width = 1024
+    c.height = 600
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = 'rgba(28, 15, 11, 0.94)'
+    ctx.beginPath()
+    ctx.roundRect(8, 8, 1008, 584, 36)
+    ctx.fill()
+    ctx.strokeStyle = '#e2bd73'
+    ctx.lineWidth = 4
+    ctx.stroke()
+    ctx.fillStyle = '#e2bd73'
+    ctx.font = '600 30px system-ui, sans-serif'
+    ctx.fillText(h.date.toUpperCase(), 56, 84)
+    ctx.fillStyle = '#f3e6cf'
+    ctx.font = '700 52px Georgia, serif'
+    wrapText(ctx, h.title, 900)
+      .slice(0, 2)
+      .forEach((l, i) => ctx.fillText(l, 56, 150 + i * 60))
+    ctx.font = '32px system-ui, sans-serif'
+    ctx.fillStyle = 'rgba(243, 230, 207, 0.88)'
+    wrapText(ctx, h.description, 910)
+      .slice(0, 8)
+      .forEach((l, i) => ctx.fillText(l, 56, 270 + i * 42))
+    const tex = new THREE.CanvasTexture(c)
+    tex.colorSpace = THREE.SRGBColorSpace
+    const panel = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.6, 0.94),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false }),
+    )
+    panel.renderOrder = 20
+    const cam = this.renderer.xr.isPresenting ? this.renderer.xr.getCamera() : this.camera
+    cam.getWorldPosition(this.tmpV)
+    cam.getWorldDirection(this.tmpV2)
+    this.tmpV2.y = 0
+    this.tmpV2.normalize()
+    panel.position.copy(this.tmpV).addScaledVector(this.tmpV2, 1.8)
+    panel.lookAt(this.tmpV)
+    this.scene.add(panel)
+    this.infoPanel = panel
+    this.targets.push({ object: panel, activate: () => this.closeInfoPanel() })
+  }
+
+  private closeInfoPanel() {
+    if (!this.infoPanel) return
+    const p = this.infoPanel
+    this.targets = this.targets.filter((t) => t.object !== p)
+    this.scene.remove(p)
+    disposeObject(p)
+    this.infoPanel = null
+  }
+
+  private updateMarkerVisibility() {
+    const immersive = this.immersive !== 'none'
+    this.markers.traverse((o) => {
+      if (o.userData.immersiveOnly) o.visible = immersive
+    })
+    this.labelLayer.style.display = immersive ? 'none' : ''
+    this.reticle.visible = immersive
+  }
+
+  /* ------------------------------ Modo pasado ------------------------------- */
+
+  setPast(past: boolean) {
+    const changed = (past ? 1 : 0) !== this.pastTarget
+    this.pastTarget = past ? 1 : 0
+    this.applyCanvasGrade()
+    // Si hay una recreación 3D específica de 1820, se intenta cargar.
+    if (changed && this.space) {
+      const space = this.space
+      if (!past) {
+        if (this.modelIsPast) void this.loadSpace(space, false)
+        return
+      }
+      void Promise.all(space.models.past.map((c) => this.exists(c.url))).then((found) => {
+        if (found.some(Boolean) && this.space === space && this.pastTarget === 1) void this.loadSpace(space, true)
+      })
+    }
+  }
+
+  /** Para splats/GLB se aplica una corrección de color CSS (los shaders fotográficos usan uPast). */
+  private applyCanvasGrade() {
+    const canvas = this.renderer.domElement
+    canvas.style.filter = this.mode !== 'panorama' && this.pastTarget > 0 ? 'sepia(0.65) saturate(0.85) contrast(1.05) brightness(0.95)' : ''
+  }
+
+  /* -------------------------------- Controles ------------------------------- */
+
+  setMove(x: number, y: number) {
+    this.move.set(clamp(x, -1, 1), clamp(y, -1, 1))
+  }
+
+  zoom(delta: number) {
+    this.camera.fov = clamp(this.camera.fov + delta, 30, 90)
+    this.camera.updateProjectionMatrix()
+  }
+
+  private bindInput() {
+    const el = this.renderer.domElement
+    el.addEventListener('pointerdown', this.onPointerDown)
+    el.addEventListener('pointermove', this.onPointerMove)
+    el.addEventListener('pointerup', this.onPointerUp)
+    el.addEventListener('pointercancel', this.onPointerUp)
+    el.addEventListener('wheel', this.onWheel, { passive: false })
+    window.addEventListener('keydown', this.onKey)
+    window.addEventListener('keyup', this.onKey)
+    window.addEventListener('orientationchange', this.onScreenOrientation)
+    this.onScreenOrientation()
+  }
+
+  private onPointerDown = (e: PointerEvent) => {
+    const el = this.renderer.domElement
+    el.setPointerCapture?.(e.pointerId)
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (this.pointers.size === 1) {
+      this.tap = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, multi: false }
+      this.lookVel.set(0, 0)
+    } else if (this.pointers.size === 2) {
+      this.tap.multi = true
+      this.pinch = { dist: this.pointerDistance(), fov: this.camera.fov }
+    }
+  }
+
+  private onPointerMove = (e: PointerEvent) => {
+    const p = this.pointers.get(e.pointerId)
+    if (!p) return
+    const dx = e.clientX - p.x
+    const dy = e.clientY - p.y
+    p.x = e.clientX
+    p.y = e.clientY
+    if (this.pointers.size === 1) {
+      if (Math.hypot(e.clientX - this.tap.x, e.clientY - this.tap.y) > 6) this.tap.moved = true
+      const k = this.lookFactor()
+      this.yaw += dx * k
+      if (!this.gyroEnabled) this.pitch = clamp(this.pitch + dy * k, -85 * DEG, 85 * DEG)
+      const now = performance.now()
+      const dt = Math.max(1, now - this.lastMoveT) / 1000
+      this.lastMoveT = now
+      this.lookVel.set((dx * k) / dt, this.gyroEnabled ? 0 : (dy * k) / dt)
+    } else if (this.pointers.size === 2) {
+      const d = this.pointerDistance()
+      if (this.pinch.dist > 0) {
+        this.camera.fov = clamp((this.pinch.fov * this.pinch.dist) / d, 30, 90)
+        this.camera.updateProjectionMatrix()
+      }
+    }
+  }
+
+  private onPointerUp = (e: PointerEvent) => {
+    if (!this.pointers.has(e.pointerId)) return
+    this.pointers.delete(e.pointerId)
+    if (this.pointers.size === 0) {
+      if (performance.now() - this.lastMoveT > 80) this.lookVel.set(0, 0)
+      if (!this.tap.moved && !this.tap.multi && performance.now() - this.tap.t < 450) this.handleTap(e.clientX, e.clientY)
+    }
+  }
+
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault()
+    this.zoom(e.deltaY * 0.03)
+  }
+
+  private onKey = (e: KeyboardEvent) => {
+    const k = e.key.toLowerCase()
+    if (!['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) return
+    if ((e.target as HTMLElement | null)?.closest?.('input, textarea')) return
+    if (e.type === 'keydown') this.keys.add(k)
+    else this.keys.delete(k)
+  }
+
+  private onScreenOrientation = () => {
+    const angle = screen.orientation?.angle ?? (window as unknown as { orientation?: number }).orientation ?? 0
+    this.screenOrient = Number(angle) * DEG
+  }
+
+  private pointerDistance() {
+    const [a, b] = [...this.pointers.values()]
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0
+  }
+
+  private lookFactor() {
+    const h = this.container.clientHeight || 800
+    return ((this.camera.fov * DEG) / h) * 1.15
+  }
+
+  private handleTap(clientX: number, clientY: number) {
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
+    this.raycaster.setFromCamera(ndc, this.camera)
+    const hit = this.raycaster.intersectObjects(this.navRings, true)[0]
+    if (hit) {
+      const target = this.targets.find((t) => t.object === hit.object || t.object === hit.object.parent)
+      target?.activate()
+    }
+  }
+
+  /* ------------------------------- Giroscopio ------------------------------- */
+
+  /** Debe llamarse dentro de un gesto del usuario (requisito de iOS). */
+  async enableGyro(): Promise<boolean> {
+    const DOE = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent
+    if (!DOE) return false
+    try {
+      if (typeof DOE.requestPermission === 'function') {
+        const res = await DOE.requestPermission()
+        if (res !== 'granted') return false
+      }
+    } catch {
+      return false
+    }
+    this.gyroHasData = false
+    window.addEventListener('deviceorientation', this.onDeviceOrientation)
+    this.gyroEnabled = true
+    this.gyroAlign = null
+    // Si en 1.5 s no llegan datos, el dispositivo no tiene giroscopio.
+    await new Promise((r) => setTimeout(r, 1500))
+    if (!this.gyroHasData) {
+      this.disableGyro()
+      return false
+    }
+    return true
+  }
+
+  disableGyro() {
+    window.removeEventListener('deviceorientation', this.onDeviceOrientation)
+    if (this.gyroEnabled) {
+      // Conserva la orientación actual al volver al modo táctil.
+      const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ')
+      this.yaw += e.y
+      this.pitch = clamp(e.x, -85 * DEG, 85 * DEG)
+    }
+    this.gyroEnabled = false
+    this.camera.quaternion.identity()
+  }
+
+  private onDeviceOrientation = (e: DeviceOrientationEvent) => {
+    if (e.alpha === null || e.beta === null || e.gamma === null) return
+    this.gyroHasData = true
+    const euler = new THREE.Euler(e.beta * DEG, e.alpha * DEG, -e.gamma * DEG, 'YXZ')
+    const q = new THREE.Quaternion().setFromEuler(euler)
+    q.multiply(new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2)) // cámara mira por el dorso del teléfono
+    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -this.screenOrient))
+    this.gyroQ.copy(q)
+  }
+
+  /* --------------------------- WebXR y modo gafas ---------------------------- */
+
+  static async isXRSupported(): Promise<boolean> {
+    const xr = (navigator as Navigator & { xr?: { isSessionSupported: (m: string) => Promise<boolean> } }).xr
+    if (!xr) return false
+    try {
+      return await xr.isSessionSupported('immersive-vr')
+    } catch {
+      return false
+    }
+  }
+
+  async enterXR(): Promise<boolean> {
+    const xr = (navigator as Navigator & { xr?: { requestSession: (m: string, o: object) => Promise<XRSession> } }).xr
+    if (!xr) return false
+    try {
+      const session = await xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] })
+      const features = (session as XRSession & { enabledFeatures?: string[] }).enabledFeatures
+      const floor = !features || features.includes('local-floor')
+      this.renderer.xr.setReferenceSpaceType(floor ? 'local-floor' : 'local')
+      await this.renderer.xr.setSession(session)
+      this.rig.position.y = floor ? -EYE_HEIGHT : 0
+      return true
+    } catch (err) {
+      console.warn('[MotoMendezVR] WebXR no disponible', err)
+      return false
+    }
+  }
+
+  private bindXR() {
+    this.renderer.xr.addEventListener('sessionstart', () => {
+      this.setImmersive('xr')
+    })
+    this.renderer.xr.addEventListener('sessionend', () => {
+      this.rig.position.y = 0
+      this.closeInfoPanel()
+      this.setImmersive('none')
+    })
+    for (let i = 0; i < 2; i++) {
+      const ctrl = this.renderer.xr.getController(i)
+      ctrl.addEventListener('select', () => this.onXRSelect(ctrl))
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -4)]),
+        new THREE.LineBasicMaterial({ color: 0xe2bd73, transparent: true, opacity: 0.6 }),
+      )
+      ctrl.add(line)
+      this.rig.add(ctrl)
+    }
+  }
+
+  private onXRSelect(ctrl: THREE.Object3D) {
+    if (this.infoPanel) {
+      this.closeInfoPanel()
+      return
+    }
+    const m = new THREE.Matrix4().extractRotation(ctrl.matrixWorld)
+    this.raycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld)
+    this.raycaster.ray.direction.set(0, 0, -1).applyMatrix4(m)
+    this.raycaster.camera = this.renderer.xr.getCamera()
+    this.pickTarget()?.activate()
+  }
+
+  /** Modo gafas estéreo (cardboard) para teléfonos sin WebXR: pantalla dividida + giroscopio. */
+  async setCardboard(on: boolean): Promise<boolean> {
+    if (on) {
+      const ok = this.gyroEnabled || (await this.enableGyro())
+      if (!ok) return false
+      try {
+        await document.documentElement.requestFullscreen?.()
+        await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape')
+      } catch {
+        /* opcional */
+      }
+      this.setImmersive('cardboard')
+    } else {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen()
+        screen.orientation?.unlock?.()
+      } catch {
+        /* opcional */
+      }
+      this.setImmersive('none')
+    }
+    this.resize()
+    return true
+  }
+
+  private setImmersive(mode: 'none' | 'xr' | 'cardboard') {
+    this.immersive = mode
+    this.gaze = { target: null, t: 0 }
+    this.updateMarkerVisibility()
+    this.events.onImmersiveChange(mode)
+  }
+
+  private pickTarget(): Target | null {
+    const objs = this.targets.map((t) => t.object).filter((o) => o.visible)
+    const hit = this.raycaster.intersectObjects(objs, true)[0]
+    if (!hit) return null
+    return this.targets.find((t) => t.object === hit.object || t.object === hit.object.parent) ?? null
+  }
+
+  private updateGaze(dt: number) {
+    if (this.immersive === 'none') return
+    const cam = this.renderer.xr.isPresenting ? this.renderer.xr.getCamera() : this.camera
+    cam.getWorldPosition(this.raycaster.ray.origin)
+    cam.getWorldDirection(this.raycaster.ray.direction)
+    this.raycaster.camera = cam
+    const target = this.pickTarget()
+    if (target && target === this.gaze.target) {
+      this.gaze.t += dt
+      if (this.gaze.t >= GAZE_DWELL) {
+        this.gaze = { target: null, t: -0.8 }
+        target.activate()
+      }
+    } else {
+      this.gaze = { target, t: 0 }
+    }
+    const p = clamp(this.gaze.t / GAZE_DWELL, 0, 1)
+    this.reticleFill.scale.setScalar(0.001 + p)
+    ;(this.reticle.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.opacity = target ? 1 : 0.55
+  }
+
+  /* ---------------------------- Objetos auxiliares --------------------------- */
+
+  private createDust() {
+    const N = 260
+    const pos = new Float32Array(N * 3)
+    for (let i = 0; i < N; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 8
+      pos[i * 3 + 1] = (Math.random() - 0.5) * 4
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 8
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    const m = new THREE.PointsMaterial({
+      color: 0xffd9a0,
+      size: 0.022,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+    const pts = new THREE.Points(g, m)
+    pts.frustumCulled = false
+    pts.visible = false
+    return pts
+  }
+
+  private createReticle() {
+    const group = new THREE.Group()
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.018, 0.026, 32),
+      new THREE.MeshBasicMaterial({ color: 0xf3e6cf, transparent: true, opacity: 0.55, depthTest: false }),
+    )
+    const fill = new THREE.Mesh(
+      new THREE.CircleGeometry(0.016, 32),
+      new THREE.MeshBasicMaterial({ color: 0xe2bd73, transparent: true, opacity: 0.9, depthTest: false }),
+    )
+    fill.scale.setScalar(0.001)
+    ring.renderOrder = fill.renderOrder = 30
+    group.add(ring, fill)
+    group.position.z = -1.2
+    group.visible = false
+    return { group, fill }
+  }
+
+  /* --------------------------------- Bucle ---------------------------------- */
+
+  private resize() {
+    const w = this.container.clientWidth || window.innerWidth
+    const h = this.container.clientHeight || window.innerHeight
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+    this.renderer.setSize(w, h, false)
+    this.stereo.setSize(w, h)
+  }
+
+  private tick() {
+    if (this.disposed) return
+    const dt = Math.min(0.05, this.clock.getDelta())
+    this.time += dt
+    const xr = this.renderer.xr.isPresenting
+
+    // Inercia del arrastre
+    if (this.pointers.size === 0 && this.lookVel.lengthSq() > 1e-6) {
+      this.yaw += this.lookVel.x * dt
+      if (!this.gyroEnabled) this.pitch = clamp(this.pitch + this.lookVel.y * dt, -85 * DEG, 85 * DEG)
+      this.lookVel.multiplyScalar(Math.pow(0.04, dt))
+    }
+
+    // Orientación
+    this.rig.rotation.y = this.yaw
+    if (!xr) {
+      if (this.gyroEnabled && this.gyroHasData) {
+        if (!this.gyroAlign) {
+          const f = new THREE.Vector3(0, 0, -1).applyQuaternion(this.gyroQ)
+          const heading = Math.atan2(-f.x, -f.z)
+          this.gyroAlign = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -heading)
+        }
+        this.camera.quaternion.copy(this.gyroAlign).multiply(this.gyroQ)
+      } else if (!this.gyroEnabled) {
+        this.camera.rotation.set(this.pitch, 0, 0, 'YXZ')
+      }
+    }
+
+    // Desplazamiento (joystick, teclado, mandos XR)
+    let mx = this.move.x
+    let my = this.move.y
+    if (this.keys.has('w') || this.keys.has('arrowup')) my += 1
+    if (this.keys.has('s') || this.keys.has('arrowdown')) my -= 1
+    if (this.keys.has('a')) mx -= 1
+    if (this.keys.has('d')) mx += 1
+    if (this.keys.has('arrowleft')) this.yaw += 1.4 * dt
+    if (this.keys.has('arrowright')) this.yaw -= 1.4 * dt
+    if (xr) {
+      const session = this.renderer.xr.getSession()
+      session?.inputSources.forEach((src) => {
+        const ax = src.gamepad?.axes
+        if (ax && ax.length >= 4) {
+          if (Math.abs(ax[2]) > 0.15) mx += ax[2]
+          if (Math.abs(ax[3]) > 0.15) my -= ax[3]
+        }
+      })
+    }
+    if (mx * mx + my * my > 0.0004) {
+      const cam = xr ? this.renderer.xr.getCamera() : this.camera
+      const fwd = cam.getWorldDirection(this.tmpV)
+      fwd.y = 0
+      if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1)
+      fwd.normalize()
+      const right = this.tmpV2.crossVectors(fwd, THREE.Object3D.DEFAULT_UP).normalize()
+      const len = Math.min(1, Math.hypot(mx, my))
+      const nx = (mx / Math.max(1e-3, Math.hypot(mx, my))) * len
+      const ny = (my / Math.max(1e-3, Math.hypot(mx, my))) * len
+      this.rig.position.addScaledVector(fwd, ny * MOVE_SPEED * dt).addScaledVector(right, nx * MOVE_SPEED * dt)
+      const r = Math.hypot(this.rig.position.x, this.rig.position.z)
+      if (r > this.walkRadius) {
+        this.rig.position.x *= this.walkRadius / r
+        this.rig.position.z *= this.walkRadius / r
+      }
+    }
+
+    // Transición presente ↔ 1820
+    this.pastValue += (this.pastTarget - this.pastValue) * Math.min(1, dt * 3.2)
+    for (const m of this.gradeMaterials) {
+      m.uniforms.uPast.value = this.pastValue
+      m.uniforms.uCandle.value = this.candle
+      m.uniforms.uTime.value = this.time
+    }
+    this.updateDust(dt)
+
+    // Pulso de los anillos de navegación
+    const s = 1 + Math.sin(this.time * 3) * 0.08
+    this.navRings.forEach((r) => r.scale.setScalar(s))
+
+    this.updateGaze(dt)
+
+    if (this.immersive === 'cardboard' && !xr) {
+      this.stereo.render(this.scene, this.camera)
+    } else {
+      this.renderer.render(this.scene, this.camera)
+      if (!xr) this.updateLabels()
+    }
+  }
+
+  private updateDust(dt: number) {
+    const m = this.dust.material as THREE.PointsMaterial
+    m.opacity = this.pastValue * 0.75
+    this.dust.visible = this.pastValue > 0.02
+    if (!this.dust.visible) return
+    this.camera.getWorldPosition(this.tmpV)
+    this.dust.position.copy(this.tmpV)
+    const pos = this.dust.geometry.getAttribute('position') as THREE.BufferAttribute
+    const arr = pos.array as Float32Array
+    for (let i = 0; i < arr.length; i += 3) {
+      arr[i + 1] += dt * (0.04 + (i % 7) * 0.006)
+      arr[i] += Math.sin(this.time * 0.6 + i) * dt * 0.03
+      if (arr[i + 1] > 2) arr[i + 1] = -2
+    }
+    pos.needsUpdate = true
+  }
+
+  private updateLabels() {
+    const w = this.container.clientWidth
+    const h = this.container.clientHeight
+    this.camera.updateMatrixWorld()
+    const inv = this.camera.matrixWorldInverse
+    for (const l of this.labels) {
+      const camSpace = this.tmpV.copy(l.world).applyMatrix4(inv)
+      if (camSpace.z > -0.2) {
+        l.el.style.opacity = '0'
+        l.el.style.pointerEvents = 'none'
+        continue
+      }
+      const p = this.tmpV2.copy(l.world).project(this.camera)
+      const x = ((p.x + 1) / 2) * w
+      const y = ((1 - p.y) / 2) * h
+      const inside = x > -60 && x < w + 60 && y > -60 && y < h + 60
+      l.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`
+      l.el.style.opacity = inside ? '1' : '0'
+      l.el.style.pointerEvents = inside ? 'auto' : 'none'
+    }
+  }
+
+  /* -------------------------------- Limpieza -------------------------------- */
+
+  dispose() {
+    this.disposed = true
+    this.loadToken++
+    this.renderer.setAnimationLoop(null)
+    this.resizeObs.disconnect()
+    const el = this.renderer.domElement
+    el.removeEventListener('pointerdown', this.onPointerDown)
+    el.removeEventListener('pointermove', this.onPointerMove)
+    el.removeEventListener('pointerup', this.onPointerUp)
+    el.removeEventListener('pointercancel', this.onPointerUp)
+    el.removeEventListener('wheel', this.onWheel)
+    window.removeEventListener('keydown', this.onKey)
+    window.removeEventListener('keyup', this.onKey)
+    window.removeEventListener('orientationchange', this.onScreenOrientation)
+    window.removeEventListener('deviceorientation', this.onDeviceOrientation)
+    void this.renderer.xr.getSession()?.end()
+    this.clearSpace()
+    this.closeInfoPanel()
+    this.backdropCache.forEach((t) => t.dispose())
+    this.textureCache.forEach((p) => void p.then((t) => t.dispose()).catch(() => undefined))
+    this.markerTextures.info.dispose()
+    this.markerTextures.nav.dispose()
+    disposeObject(this.dust, true)
+    this.renderer.dispose()
+    el.remove()
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+
+function disposeObject(obj: THREE.Object3D, keepTextures = false) {
+  obj.traverse((o) => {
+    const m = o as THREE.Mesh
+    if (m.geometry) m.geometry.dispose()
+    const mats = (Array.isArray(m.material) ? m.material : m.material ? [m.material] : []) as THREE.Material[]
+    for (const mat of mats) {
+      if (!keepTextures) {
+        for (const v of Object.values(mat as unknown as Record<string, unknown>)) {
+          if (v instanceof THREE.Texture) v.dispose()
+        }
+      }
+      mat.dispose()
+    }
+    ;(o as unknown as { dispose?: () => void }).dispose?.()
+  })
+}
+
+function escapeHtml(s: string) {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+}
