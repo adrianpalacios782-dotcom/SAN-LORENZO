@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react'
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as RPointerEvent,
+} from 'react'
 import {
   INITIAL_SPACE,
   MAP_LINKS,
@@ -8,9 +18,13 @@ import {
   type MotoMendezSpace,
   type SpaceId,
 } from '../data/motoMendezSpaces'
-import { MotoMendezEngine, type RenderMode } from './moto-mendez/engine'
+import type { MotoMendezEngine as Engine, RenderMode } from './moto-mendez/engine'
 import { Icon } from './moto-mendez/icons'
 import { formatTime, unlockNarration, useGuideNarration } from './moto-mendez/useGuideNarration'
+
+interface GuidePlayerHandle {
+  play: () => void
+}
 
 /**
  * Casa del Moto Méndez · Recorrido 3D / Realidad Virtual
@@ -19,13 +33,15 @@ import { formatTime, unlockNarration, useGuideNarration } from './moto-mendez/us
 export default function MotoMendezVR() {
   const containerRef = useRef<HTMLDivElement>(null)
   const labelsRef = useRef<HTMLDivElement>(null)
-  const engineRef = useRef<MotoMendezEngine | null>(null)
+  const engineRef = useRef<Engine | null>(null)
+  const guideRef = useRef<GuidePlayerHandle | null>(null)
 
   const [engineReady, setEngineReady] = useState(false)
   const [started, setStarted] = useState(false)
   const [spaceId, setSpaceId] = useState<SpaceId>(INITIAL_SPACE)
   const [past, setPast] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [showLoading, setShowLoading] = useState(false)
   const [renderMode, setRenderMode] = useState<RenderMode>('panorama')
   const [hotspot, setHotspot] = useState<InfoHotspot | null>(null)
   const [mapOpen, setMapOpen] = useState(false)
@@ -62,18 +78,27 @@ export default function MotoMendezVR() {
   /* ------------------------------ Motor 3D ------------------------------ */
   useEffect(() => {
     if (!containerRef.current || !labelsRef.current) return
-    const engine = new MotoMendezEngine(containerRef.current, labelsRef.current, {
-      onNavigate: (t) => handlers.current.navigate(t),
-      onHotspot: (h) => handlers.current.setHotspot(h),
-      onRenderMode: (m) => handlers.current.setRenderMode(m),
-      onImmersiveChange: (m) => handlers.current.setImmersive(m),
+    let cancelled = false
+    let engine: Engine | null = null
+    void import('./moto-mendez/engine').then(({ MotoMendezEngine }) => {
+      if (cancelled || !containerRef.current || !labelsRef.current) return
+      const instance = new MotoMendezEngine(containerRef.current, labelsRef.current, {
+        onNavigate: (t) => handlers.current.navigate(t),
+        onHotspot: (h) => handlers.current.setHotspot(h),
+        onRenderMode: (m) => handlers.current.setRenderMode(m),
+        onImmersiveChange: (m) => handlers.current.setImmersive(m),
+      })
+      engine = instance
+      instance.registerSpaces(MOTO_MENDEZ_SPACES)
+      engineRef.current = instance
+      setEngineReady(true)
+      void MotoMendezEngine.isXRSupported().then((ok) => {
+        if (!cancelled) setXrSupported(ok)
+      })
     })
-    engine.registerSpaces(MOTO_MENDEZ_SPACES)
-    engineRef.current = engine
-    setEngineReady(true)
-    void MotoMendezEngine.isXRSupported().then(setXrSupported)
     return () => {
-      engine.dispose()
+      cancelled = true
+      engine?.dispose()
       engineRef.current = null
       setEngineReady(false)
     }
@@ -101,19 +126,25 @@ export default function MotoMendezVR() {
   }, [past])
 
   useEffect(() => {
+    if (!loading || !started) {
+      setShowLoading(false)
+      return
+    }
+    const t = window.setTimeout(() => setShowLoading(true), 220)
+    return () => window.clearTimeout(t)
+  }, [loading, started])
+
+  useEffect(() => {
     if (!started) return
     const t = window.setTimeout(() => setShowHints(false), 6500)
     return () => window.clearTimeout(t)
   }, [started])
 
-  /* ------------------------------ Narración ----------------------------- */
-  const narration = useGuideNarration(space.guide, { autoplay: started })
-
   /* ------------------------------ Acciones ------------------------------ */
   const enter = () => {
-    if (narration.source === 'detecting') unlockNarration()
+    unlockNarration()
     setStarted(true)
-    narration.play()
+    guideRef.current?.play()
   }
 
   const toggleGyro = async () => {
@@ -158,6 +189,7 @@ export default function MotoMendezVR() {
   }
 
   const immersiveUiHidden = immersive !== 'none'
+  const controlsVisible = started && !immersiveUiHidden
 
   return (
     <div className="mm-root fixed inset-0 overflow-hidden bg-tierra-950 font-sans text-crema-100 select-none">
@@ -185,7 +217,7 @@ export default function MotoMendezVR() {
       {/* Transición entre salas */}
       <div
         className={`pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-tierra-950/80 backdrop-blur-sm transition-opacity duration-500 ${
-          loading && started ? 'opacity-100' : 'opacity-0'
+          loading && started && showLoading ? 'opacity-100' : 'opacity-0'
         }`}
       >
         <div className="flex flex-col items-center gap-3">
@@ -194,7 +226,7 @@ export default function MotoMendezVR() {
         </div>
       </div>
 
-      {!immersiveUiHidden && started && (
+      {controlsVisible && (
         <>
           <Header
             space={space}
@@ -239,20 +271,27 @@ export default function MotoMendezVR() {
               </div>
             </div>
           )}
-
-          {/* Controles inferiores */}
-          <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-3 px-3" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 10px)' }}>
-            <div className="flex items-end justify-between gap-3">
-              <Joystick onMove={(x, y) => engineRef.current?.setMove(x, y)} />
-              <TimeTravelToggle past={past} onToggle={togglePast} />
-            </div>
-            <GuidePlayer title={space.guide.title} narration={narration} />
-            <p className="text-center text-[10px] tracking-[0.18em] text-crema-100/45 uppercase">
-              «San Lorenzo te conquista» · Huella Chapaca
-            </p>
-          </div>
         </>
       )}
+
+      {/* Controles inferiores: la guía queda montada siempre para que la narración siga activa */}
+      <div
+        className={`absolute inset-x-0 bottom-0 z-20 flex-col gap-3 px-3 ${controlsVisible ? 'flex' : 'hidden'}`}
+        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 10px)' }}
+      >
+        {controlsVisible && (
+          <div className="flex items-end justify-between gap-3">
+            <Joystick onMove={(x, y) => engineRef.current?.setMove(x, y)} />
+            <TimeTravelToggle past={past} onToggle={togglePast} />
+          </div>
+        )}
+        <GuidePlayer ref={guideRef} title={space.guide.title} guide={space.guide} started={started} visible={controlsVisible} />
+        {controlsVisible && (
+          <p className="text-center text-[10px] tracking-[0.18em] text-crema-100/45 uppercase">
+            «San Lorenzo te conquista» · Huella Chapaca
+          </p>
+        )}
+      </div>
 
       {/* Modo gafas: salir */}
       {immersive === 'cardboard' && (
@@ -435,17 +474,24 @@ function TimeTravelToggle({ past, onToggle }: { past: boolean; onToggle: () => v
 /*  Guía virtual                                                               */
 /* ========================================================================== */
 
-function GuidePlayer({ title, narration }: { title: string; narration: ReturnType<typeof useGuideNarration> }) {
+const GuidePlayer = forwardRef<
+  GuidePlayerHandle,
+  { title: string; guide: MotoMendezSpace['guide']; started: boolean; visible: boolean }
+>(function GuidePlayer({ title, guide, started, visible }, ref) {
   const [collapsed, setCollapsed] = useState(false)
   const [cc, setCc] = useState(true)
   const barRef = useRef<HTMLDivElement>(null)
-  const n = narration
+  const n = useGuideNarration(guide, { autoplay: started })
   const unavailable = n.source === 'none'
+
+  useImperativeHandle(ref, () => ({ play: n.play }), [n.play])
 
   const seekFrom = (clientX: number) => {
     const rect = barRef.current!.getBoundingClientRect()
     n.seek((clientX - rect.left) / rect.width)
   }
+
+  if (!visible || !started) return null
 
   if (collapsed) {
     return (
@@ -527,7 +573,7 @@ function GuidePlayer({ title, narration }: { title: string; narration: ReturnTyp
       )}
     </section>
   )
-}
+})
 
 function SmallButton(props: { label: string; icon: Parameters<typeof Icon>[0]['name']; onClick: () => void; active?: boolean }) {
   return (
@@ -701,7 +747,7 @@ function MapSheet({ current, onSelect, onClose }: { current: SpaceId; onSelect: 
 function Intro({ onEnter, ready }: { onEnter: () => void; ready: boolean }) {
   return (
     <div className="absolute inset-0 z-50 flex flex-col justify-end overflow-hidden bg-tierra-950">
-      <img src="/images/moto-mendez/01-fachada.png" alt="Fachada de la Casa del Moto Méndez" className="mm-kenburns absolute inset-0 h-full w-full object-cover" />
+      <img src="/images/moto-mendez/01-fachada.webp" alt="Fachada de la Casa del Moto Méndez" className="mm-kenburns absolute inset-0 h-full w-full object-cover" />
       <div className="absolute inset-0 bg-gradient-to-t from-tierra-950 via-tierra-950/70 to-tierra-950/10" />
       <div className="relative px-6 pb-[calc(env(safe-area-inset-bottom)+28px)]">
         <p className="mb-2 text-[10px] font-semibold tracking-[0.28em] text-oro-400 uppercase">Huella Chapaca · San Lorenzo, Tarija</p>

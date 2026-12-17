@@ -298,7 +298,9 @@ export function useGuideNarration(guide: Guide, opts: { autoplay: boolean }) {
       if (s.wantPlay) queueMicrotask(() => play())
     }
 
-    void audioExists(guide.audio).then((exists) => {
+    if (!guide.audio) {
+      fallback()
+    } else void audioExists(guide.audio).then((exists) => {
       if (cancelled) return
       if (!exists) return fallback()
       audio = new Audio()

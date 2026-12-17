@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+# Si se ejecuta con doble clic (sin terminal), reabrir en una terminal para ver logs/errores.
+if [ ! -t 0 ] && [ -z "${RUNNING_IN_TERMINAL:-}" ]; then
+  script_path="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  for term in x-terminal-emulator gnome-terminal kgx xfce4-terminal konsole mate-terminal lxterminal tilix alacritty kitty xterm; do
+    if command -v "$term" >/dev/null 2>&1; then
+      case "$term" in
+        gnome-terminal|mate-terminal|tilix)
+          exec "$term" -- bash -lc "RUNNING_IN_TERMINAL=1 '$script_path'; exec bash -lc 'echo; read -r -p \"Presiona Enter para cerrar...\" _'" ;;
+        konsole)
+          exec "$term" -e bash -lc "RUNNING_IN_TERMINAL=1 '$script_path'; echo; read -r -p 'Presiona Enter para cerrar...' _" ;;
+        xfce4-terminal)
+          exec "$term" -e "bash -lc \"RUNNING_IN_TERMINAL=1 '$script_path'; echo; read -r -p 'Presiona Enter para cerrar...' _\"" ;;
+        *)
+          exec "$term" -e bash -lc "RUNNING_IN_TERMINAL=1 '$script_path'; echo; read -r -p 'Presiona Enter para cerrar...' _" ;;
+      esac
+    fi
+  done
+fi
+SCRIPT_KEEP_OPEN=1
+
+pause_on_exit() {
+  local code=$?
+  echo
+  if [ "$code" -ne 0 ]; then
+    echo "[ERROR] El script terminó con código $code."
+  elif [ "${SCRIPT_KEEP_OPEN:-0}" = "1" ]; then
+    echo "[INFO] El proceso terminó."
+  fi
+  if [ -t 0 ]; then
+    read -r -p "Presiona Enter para cerrar..." _ || true
+  elif [ -e /dev/tty ]; then
+    read -r -p "Presiona Enter para cerrar..." _ < /dev/tty || true
+  else
+    sleep 15
+  fi
+}
+trap pause_on_exit EXIT
+
+echo "============================================================"
+echo "  Instalando dependencias · Casa del Moto Méndez"
+echo "============================================================"
+echo
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "[ERROR] No se encontró Node.js / npm en el sistema."
+  echo "Descárgalo desde https://nodejs.org/"
+  exit 1
+fi
+
+npm install
+
+# Asegurar permisos de ejecución de binarios (p. ej. si node_modules se copió desde Windows)
+if [ -d "node_modules/.bin" ]; then
+  chmod -f +x node_modules/.bin/* 2>/dev/null || true
+fi
+
+echo
+echo "[OK] Dependencias instaladas correctamente."

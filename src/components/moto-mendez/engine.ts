@@ -381,6 +381,11 @@ export class MotoMendezEngine {
 
   private resizeObs: ResizeObserver
   private disposed = false
+  private dirty = true
+  private wasActive = false
+  private viewW = 1
+  private viewH = 1
+  private readonly maxDpr: number
   private tmpV = new THREE.Vector3()
   private tmpV2 = new THREE.Vector3()
 
@@ -389,8 +394,10 @@ export class MotoMendezEngine {
     private labelLayer: HTMLElement,
     private events: EngineEvents,
   ) {
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+    this.maxDpr = coarse || navigator.maxTouchPoints > 0 ? 1.5 : 2
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.applyPixelRatio()
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.xr.enabled = true
     this.renderer.setClearColor(0x140b08)
@@ -430,6 +437,17 @@ export class MotoMendezEngine {
     this.resizeObs.observe(container)
     this.resize()
     this.renderer.setAnimationLoop(() => this.tick())
+  }
+
+  /** Reescala el render solo cuando hay cambios o interacción (render bajo demanda). */
+  private invalidate() {
+    this.dirty = true
+  }
+
+  /** Tope de DPR adaptativo: 1 en gafas/XR, 1.5 en táctil/móvil y 2 en escritorio. */
+  private applyPixelRatio() {
+    const cap = this.immersive === 'none' ? this.maxDpr : 1
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap))
   }
 
   /* ------------------------------ Carga de salas ----------------------------- */
@@ -479,6 +497,7 @@ export class MotoMendezEngine {
     // --- Modelo 3D (Gaussian Splat / GLB) si está disponible ---
     void this.tryUpgradeToModel(space, past, token, panoGroup)
     this.preloadNeighbors(space)
+    this.invalidate()
     return this.mode
   }
 
@@ -570,7 +589,9 @@ export class MotoMendezEngine {
   }
 
   private preloadNeighbors(space: MotoMendezSpace) {
-    // Precarga silenciosa de las fotos de las salas conectadas.
+    // Precarga silenciosa de las fotos de las salas conectadas (se omite en ahorro de datos o 2G).
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
+    if (conn?.saveData || (conn?.effectiveType && /(^|-)2g$/.test(conn.effectiveType))) return
     const run = () =>
       space.nav.forEach((n) => {
         const url = this.imageFor(n.target)
@@ -678,6 +699,7 @@ export class MotoMendezEngine {
       )
     }
     this.updateMarkerVisibility()
+    this.invalidate()
   }
 
   private makeSprite(kind: 'info' | 'nav', pos: THREE.Vector3, scale: number) {
@@ -772,6 +794,7 @@ export class MotoMendezEngine {
     this.scene.add(panel)
     this.infoPanel = panel
     this.targets.push({ object: panel, activate: () => this.closeInfoPanel() })
+    this.invalidate()
   }
 
   private closeInfoPanel() {
@@ -781,6 +804,7 @@ export class MotoMendezEngine {
     this.scene.remove(p)
     disposeObject(p)
     this.infoPanel = null
+    this.invalidate()
   }
 
   private updateMarkerVisibility() {
@@ -790,6 +814,7 @@ export class MotoMendezEngine {
     })
     this.labelLayer.style.display = immersive ? 'none' : ''
     this.reticle.visible = immersive
+    this.invalidate()
   }
 
   /* ------------------------------ Modo pasado ------------------------------- */
@@ -798,6 +823,7 @@ export class MotoMendezEngine {
     const changed = (past ? 1 : 0) !== this.pastTarget
     this.pastTarget = past ? 1 : 0
     this.applyCanvasGrade()
+    this.invalidate()
     // Si hay una recreación 3D específica de 1820, se intenta cargar.
     if (changed && this.space) {
       const space = this.space
@@ -821,11 +847,13 @@ export class MotoMendezEngine {
 
   setMove(x: number, y: number) {
     this.move.set(clamp(x, -1, 1), clamp(y, -1, 1))
+    this.invalidate()
   }
 
   zoom(delta: number) {
     this.camera.fov = clamp(this.camera.fov + delta, 30, 90)
     this.camera.updateProjectionMatrix()
+    this.invalidate()
   }
 
   private bindInput() {
@@ -852,6 +880,7 @@ export class MotoMendezEngine {
       this.tap.multi = true
       this.pinch = { dist: this.pointerDistance(), fov: this.camera.fov }
     }
+    this.invalidate()
   }
 
   private onPointerMove = (e: PointerEvent) => {
@@ -877,6 +906,7 @@ export class MotoMendezEngine {
         this.camera.updateProjectionMatrix()
       }
     }
+    this.invalidate()
   }
 
   private onPointerUp = (e: PointerEvent) => {
@@ -886,6 +916,7 @@ export class MotoMendezEngine {
       if (performance.now() - this.lastMoveT > 80) this.lookVel.set(0, 0)
       if (!this.tap.moved && !this.tap.multi && performance.now() - this.tap.t < 450) this.handleTap(e.clientX, e.clientY)
     }
+    this.invalidate()
   }
 
   private onWheel = (e: WheelEvent) => {
@@ -899,11 +930,13 @@ export class MotoMendezEngine {
     if ((e.target as HTMLElement | null)?.closest?.('input, textarea')) return
     if (e.type === 'keydown') this.keys.add(k)
     else this.keys.delete(k)
+    this.invalidate()
   }
 
   private onScreenOrientation = () => {
     const angle = screen.orientation?.angle ?? (window as unknown as { orientation?: number }).orientation ?? 0
     this.screenOrient = Number(angle) * DEG
+    this.invalidate()
   }
 
   private pointerDistance() {
@@ -945,6 +978,7 @@ export class MotoMendezEngine {
     window.addEventListener('deviceorientation', this.onDeviceOrientation)
     this.gyroEnabled = true
     this.gyroAlign = null
+    this.invalidate()
     // Si en 1.5 s no llegan datos, el dispositivo no tiene giroscopio.
     await new Promise((r) => setTimeout(r, 1500))
     if (!this.gyroHasData) {
@@ -964,6 +998,7 @@ export class MotoMendezEngine {
     }
     this.gyroEnabled = false
     this.camera.quaternion.identity()
+    this.invalidate()
   }
 
   private onDeviceOrientation = (e: DeviceOrientationEvent) => {
@@ -974,6 +1009,7 @@ export class MotoMendezEngine {
     q.multiply(new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2)) // cámara mira por el dorso del teléfono
     q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -this.screenOrient))
     this.gyroQ.copy(q)
+    this.invalidate()
   }
 
   /* --------------------------- WebXR y modo gafas ---------------------------- */
@@ -1066,7 +1102,10 @@ export class MotoMendezEngine {
   private setImmersive(mode: 'none' | 'xr' | 'cardboard') {
     this.immersive = mode
     this.gaze = { target: null, t: 0 }
+    this.applyPixelRatio()
+    if (mode !== 'xr') this.resize()
     this.updateMarkerVisibility()
+    this.invalidate()
     this.events.onImmersiveChange(mode)
   }
 
@@ -1147,17 +1186,38 @@ export class MotoMendezEngine {
   private resize() {
     const w = this.container.clientWidth || window.innerWidth
     const h = this.container.clientHeight || window.innerHeight
+    this.viewW = w
+    this.viewH = h
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(w, h, false)
     this.stereo.setSize(w, h)
+    this.invalidate()
   }
 
   private tick() {
     if (this.disposed) return
-    const dt = Math.min(0.05, this.clock.getDelta())
-    this.time += dt
+    const rawDt = this.clock.getDelta()
     const xr = this.renderer.xr.isPresenting
+
+    const moving =
+      this.pointers.size > 0 ||
+      this.lookVel.lengthSq() > 1e-6 ||
+      Math.abs(this.move.x) + Math.abs(this.move.y) > 0.0004 ||
+      this.keys.size > 0
+    const pastAnimating = Math.abs(this.pastTarget - this.pastValue) > 0.001
+    // En inmersivo (gafas/XR) se mantiene render continuo por el gaze y el estéreo.
+    const active = xr || this.immersive !== 'none' || this.dirty || moving || pastAnimating
+    if (!active && !this.wasActive) return
+    const settling = !active
+    if (settling) {
+      this.wasActive = false
+    } else {
+      this.wasActive = true
+      this.dirty = false
+    }
+    const dt = settling ? 0 : Math.min(0.05, rawDt)
+    if (dt > 0) this.time += dt
 
     // Inercia del arrastre
     if (this.pointers.size === 0 && this.lookVel.lengthSq() > 1e-6) {
@@ -1227,8 +1287,8 @@ export class MotoMendezEngine {
     }
     this.updateDust(dt)
 
-    // Pulso de los anillos de navegación
-    const s = 1 + Math.sin(this.time * 3) * 0.08
+    // Pulso de los anillos de navegación (estático al asentarse en reposo)
+    const s = settling ? 1 : 1 + Math.sin(this.time * 3) * 0.08
     this.navRings.forEach((r) => r.scale.setScalar(s))
 
     this.updateGaze(dt)
@@ -1237,7 +1297,7 @@ export class MotoMendezEngine {
       this.stereo.render(this.scene, this.camera)
     } else {
       this.renderer.render(this.scene, this.camera)
-      if (!xr) this.updateLabels()
+      if (this.immersive === 'none') this.updateLabels()
     }
   }
 
@@ -1259,8 +1319,9 @@ export class MotoMendezEngine {
   }
 
   private updateLabels() {
-    const w = this.container.clientWidth
-    const h = this.container.clientHeight
+    if (this.immersive !== 'none' || this.labels.length === 0) return
+    const w = this.viewW
+    const h = this.viewH
     this.camera.updateMatrixWorld()
     const inv = this.camera.matrixWorldInverse
     for (const l of this.labels) {
