@@ -134,7 +134,8 @@ export function useGuideNarration(guide: Guide, opts: { autoplay: boolean }) {
       const done = () => {
         if (token !== s.ttsToken) return
         s.speaking = false
-        s.t = Math.max(s.t, s.timeline[i].end)
+        const entry = s.timeline[i]
+        if (entry) s.t = Math.max(s.t, entry.end)
       }
       u.onend = done
       u.onerror = done
@@ -163,9 +164,9 @@ export function useGuideNarration(guide: Guide, opts: { autoplay: boolean }) {
     } else if (s.source === 'tts') {
       const i = cueAt(s.t)
       if (!s.muted && hasTTS()) {
-        if (!s.speaking && s.speakingCue !== i) speakCue(i)
-        if (s.speaking) {
-          const cue = s.timeline[i]
+        const cue = s.timeline[i]
+        if (cue && !s.speaking && s.speakingCue !== i) speakCue(i)
+        if (s.speaking && cue) {
           s.t = Math.min(s.t + dt, cue.end - 0.05)
           // Seguridad: algunos navegadores no disparan onend.
           const est = (cue.end - cue.start) * 2.5 + 3

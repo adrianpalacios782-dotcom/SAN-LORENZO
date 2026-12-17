@@ -76,6 +76,8 @@ export interface ModelTransform {
 }
 
 export interface PanoramaConfig {
+  /** Si es true, la imagen es una panorámica equirectangular 360° completa (2:1). */
+  equirectangular?: boolean
   /** Campo de visión horizontal que cubre la foto en el entorno de respaldo (grados). */
   hfov: number
   /** Proporción inferior de la foto que se proyecta sobre el suelo (efecto de profundidad). */
@@ -97,6 +99,10 @@ export interface MotoMendezSpace {
   level: 'Exterior' | 'Planta baja' | 'Planta alta' | 'Patio' | 'Jardín'
   summary: string
   image: string
+  /** Variante más liviana (ej. 1440×720) para celulares y dispositivos con poca RAM. */
+  imageMobile?: string
+  /** Miniatura cuadrada ligera (160×160) para la lista del mapa. */
+  thumbnail?: string
   gallery?: string[]
   panorama: PanoramaConfig
   models: {
@@ -159,13 +165,15 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     level: 'Exterior',
     summary:
       'Casona colonial blanca de dos plantas, con zócalo de piedra, techo de teja y el célebre balcón esquinero de madera oscura.',
-    image: `${IMG}/01-fachada.webp`,
-    gallery: [`${IMG}/moto-mendez-fachada.webp`, `${IMG}/moto-mendez-referencia.webp`],
-    panorama: { hfov: 92, floorRatio: 0.2, ceilingRatio: 0.18, radius: 7, initialPitch: 6 },
+    image: `${IMG}/01-fachada-360.jpg`,
+    imageMobile: `${IMG}/01-fachada-360-m.jpg`,
+    thumbnail: `${IMG}/thumbs/01-fachada.jpg`,
+    gallery: [`${IMG}/moto-mendez-referencia.webp`],
+    panorama: { equirectangular: true, hfov: 92, floorRatio: 0.2, ceilingRatio: 0.18, radius: 7, initialPitch: 4 },
     models: models('01-fachada'),
     modelTransform: SPLAT_DEFAULT,
     walkRadius: 2.4,
-    nav: [{ target: 'zaguan-recepcion', label: 'Entrar al zaguán', u: 0.57, distance: 3.2 }],
+    nav: [{ target: 'zaguan-recepcion', label: 'Entrar al zaguán', u: 0.51, distance: 3.4 }],
     hotspots: [
       {
         id: 'balcon-esquinero',
@@ -176,7 +184,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/01-fachada.webp`,
         imagePosition: '50% 40%',
         icon: 'eye',
-        at: { u: 0.56, v: 0.43 },
+        at: { u: 0.51, v: 0.34 },
       },
       {
         id: 'cartel-libertadores',
@@ -187,7 +195,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/02-zaguan.webp`,
         imagePosition: '50% 8%',
         icon: 'info',
-        at: { u: 0.57, v: 0.62 },
+        at: { u: 0.515, v: 0.52 },
       },
       {
         id: 'zocalo-piedra',
@@ -198,7 +206,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/moto-mendez-referencia.webp`,
         imagePosition: '30% 75%',
         icon: 'info',
-        at: { u: 0.2, v: 0.86 },
+        at: { u: 0.41, v: 0.72 },
       },
     ],
     guide: {
@@ -226,14 +234,16 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     level: 'Planta baja',
     summary:
       'Entrada bajo el cartel «Casa de los Libertadores de América», con piso de ladrillo pastelero y el retrato de Eustaquio Méndez.',
-    image: `${IMG}/02-zaguan.webp`,
-    panorama: { hfov: 84, floorRatio: 0.26, ceilingRatio: 0.12, radius: 5.5, initialPitch: 2 },
+    image: `${IMG}/02-zaguan-360.jpg`,
+    imageMobile: `${IMG}/02-zaguan-360-m.jpg`,
+    thumbnail: `${IMG}/thumbs/02-zaguan.jpg`,
+    panorama: { equirectangular: true, hfov: 84, floorRatio: 0.26, ceilingRatio: 0.12, radius: 5.5, initialPitch: 0 },
     models: models('02-zaguan'),
     modelTransform: SPLAT_DEFAULT,
     walkRadius: 1.8,
     nav: [
-      { target: 'galeria-reliquias', label: 'Galería principal', u: 0.29, distance: 3 },
-      { target: 'exterior-fachada', label: 'Volver a la fachada', u: 0.9, distance: 2.2 },
+      { target: 'galeria-reliquias', label: 'Galería principal', u: 0.415, distance: 3.2 },
+      { target: 'exterior-fachada', label: 'Volver a la fachada', u: 0.0, distance: 2.6 },
     ],
     hotspots: [
       {
@@ -245,7 +255,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/02-zaguan.webp`,
         imagePosition: '52% 40%',
         icon: 'portrait',
-        at: { u: 0.53, v: 0.41 },
+        at: { u: 0.53, v: 0.38 },
       },
       {
         id: 'la-tablada',
@@ -256,7 +266,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/02-zaguan.webp`,
         imagePosition: '45% 68%',
         icon: 'medal',
-        at: { u: 0.47, v: 0.67 },
+        at: { u: 0.51, v: 0.57 },
       },
       {
         id: 'piso-pastelero',
@@ -267,7 +277,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/02-zaguan.webp`,
         imagePosition: '40% 90%',
         icon: 'info',
-        at: { u: 0.3, v: 0.88 },
+        at: { u: 0.43, v: 0.78 },
       },
     ],
     guide: {
@@ -295,17 +305,19 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     level: 'Planta baja',
     summary:
       'Salón alargado con techo alto a dos aguas de vigas de madera y cañahueca, faroles hexagonales, cuadros y vitrinas con reliquias y medallas.',
-    image: `${IMG}/03-galeria.webp`,
+    image: `${IMG}/03-galeria-360.jpg`,
+    imageMobile: `${IMG}/03-galeria-360-m.jpg`,
+    thumbnail: `${IMG}/thumbs/03-galeria.jpg`,
     gallery: [`${IMG}/03b-galeria-techo.webp`, `${IMG}/03c-galeria-vitrinas.webp`],
-    panorama: { hfov: 88, floorRatio: 0.34, ceilingRatio: 0.16, radius: 6.5, initialPitch: 0 },
+    panorama: { equirectangular: true, hfov: 88, floorRatio: 0.34, ceilingRatio: 0.16, radius: 6.5, initialPitch: 0 },
     models: models('03-galeria'),
     modelTransform: SPLAT_DEFAULT,
     walkRadius: 2.6,
     nav: [
-      { target: 'patio-mural', label: 'Salir al patio', u: 0.48, distance: 4.4 },
-      { target: 'dormitorio-historico', label: 'Dormitorio histórico', u: 0.86, distance: 2.8 },
-      { target: 'balcon-mirador', label: 'Subir al balcón', u: 0.16, distance: 3 },
-      { target: 'zaguan-recepcion', label: 'Volver al zaguán', u: 0.62, distance: 1.6 },
+      { target: 'patio-mural', label: 'Salir al patio', u: 0.495, distance: 4.2 },
+      { target: 'dormitorio-historico', label: 'Dormitorio histórico', u: 0.62, distance: 3.2 },
+      { target: 'balcon-mirador', label: 'Subir al balcón', u: 0.37, distance: 3.2 },
+      { target: 'zaguan-recepcion', label: 'Volver al zaguán', u: 0.0, distance: 2.6 },
     ],
     hotspots: [
       {
@@ -317,7 +329,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/03c-galeria-vitrinas.webp`,
         imagePosition: '45% 70%',
         icon: 'sword',
-        at: { u: 0.5, v: 0.64 },
+        at: { u: 0.5, v: 0.66 },
       },
       {
         id: 'medallas',
@@ -328,7 +340,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/03-galeria.webp`,
         imagePosition: '70% 55%',
         icon: 'medal',
-        at: { u: 0.74, v: 0.5 },
+        at: { u: 0.59, v: 0.56 },
       },
       {
         id: 'carga-montonera',
@@ -339,7 +351,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/03c-galeria-vitrinas.webp`,
         imagePosition: '50% 5%',
         icon: 'mural',
-        at: { u: 0.49, v: 0.26 },
+        at: { u: 0.495, v: 0.36 },
       },
       {
         id: 'techo-canahueca',
@@ -350,7 +362,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/03b-galeria-techo.webp`,
         imagePosition: '50% 15%',
         icon: 'info',
-        at: { u: 0.5, v: 0.06 },
+        at: { u: 0.5, v: 0.14 },
       },
     ],
     guide: {
@@ -378,12 +390,14 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     level: 'Planta baja',
     summary:
       'Habitación con arco de madera que conserva la cama rústica de Eustaquio «Moto» Méndez y la cama tallada del Compatriota Avilés.',
-    image: `${IMG}/04-dormitorio.webp`,
-    panorama: { hfov: 110, floorRatio: 0.36, ceilingRatio: 0.08, radius: 5, initialPitch: -4 },
+    image: `${IMG}/04-dormitorio-360.jpg`,
+    imageMobile: `${IMG}/04-dormitorio-360-m.jpg`,
+    thumbnail: `${IMG}/thumbs/04-dormitorio.jpg`,
+    panorama: { equirectangular: true, hfov: 110, floorRatio: 0.36, ceilingRatio: 0.08, radius: 5, initialPitch: -3 },
     models: models('04-dormitorio'),
     modelTransform: SPLAT_DEFAULT,
     walkRadius: 1.6,
-    nav: [{ target: 'galeria-reliquias', label: 'Volver a la galería', u: 0.66, distance: 2.6 }],
+    nav: [{ target: 'galeria-reliquias', label: 'Volver a la galería', u: 0.5, distance: 3.0 }],
     hotspots: [
       {
         id: 'cama-moto',
@@ -394,7 +408,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/04-dormitorio.webp`,
         imagePosition: '25% 50%',
         icon: 'bed',
-        at: { u: 0.3, v: 0.46 },
+        at: { u: 0.33, v: 0.58 },
       },
       {
         id: 'cama-aviles',
@@ -405,7 +419,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/04-dormitorio.webp`,
         imagePosition: '85% 60%',
         icon: 'bed',
-        at: { u: 0.8, v: 0.56 },
+        at: { u: 0.66, v: 0.61 },
       },
       {
         id: 'arco-puerta',
@@ -416,7 +430,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/04-dormitorio.webp`,
         imagePosition: '65% 30%',
         icon: 'info',
-        at: { u: 0.66, v: 0.3 },
+        at: { u: 0.5, v: 0.44 },
       },
     ],
     guide: {
@@ -444,14 +458,16 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     level: 'Planta alta',
     summary:
       'Plataforma alta con piso de tablones y balaustrada torneada, con vista a las calles coloniales de San Lorenzo.',
-    image: `${IMG}/05-balcon.webp`,
-    panorama: { hfov: 124, floorRatio: 0.3, ceilingRatio: 0.12, radius: 6, initialYaw: 10, initialPitch: -2 },
+    image: `${IMG}/05-balcon-360.jpg`,
+    imageMobile: `${IMG}/05-balcon-360-m.jpg`,
+    thumbnail: `${IMG}/thumbs/05-balcon.jpg`,
+    panorama: { equirectangular: true, hfov: 124, floorRatio: 0.3, ceilingRatio: 0.12, radius: 6, initialYaw: 0, initialPitch: -2 },
     models: models('05-balcon'),
     modelTransform: SPLAT_DEFAULT,
     walkRadius: 1.2,
     nav: [
-      { target: 'galeria-reliquias', label: 'Bajar a la galería', u: 0.14, distance: 1.8 },
-      { target: 'exterior-fachada', label: 'Ir a la calle', u: 0.5, distance: 2.2 },
+      { target: 'galeria-reliquias', label: 'Bajar a la galería', u: 0.04, distance: 2.4 },
+      { target: 'exterior-fachada', label: 'Ir a la calle', u: 0.52, distance: 2.6 },
     ],
     hotspots: [
       {
@@ -463,7 +479,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/05-balcon.webp`,
         imagePosition: '60% 70%',
         icon: 'info',
-        at: { u: 0.6, v: 0.62 },
+        at: { u: 0.55, v: 0.68 },
       },
       {
         id: 'vista-san-lorenzo',
@@ -474,7 +490,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/05-balcon.webp`,
         imagePosition: '75% 30%',
         icon: 'eye',
-        at: { u: 0.72, v: 0.24 },
+        at: { u: 0.54, v: 0.48 },
       },
       {
         id: 'cerros-valle',
@@ -485,7 +501,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/05-balcon.webp`,
         imagePosition: '50% 20%',
         icon: 'tree',
-        at: { u: 0.5, v: 0.17 },
+        at: { u: 0.38, v: 0.39 },
       },
     ],
     guide: {
@@ -583,13 +599,15 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     level: 'Jardín',
     summary:
       'Área verde con higuera, pozo circular de piedra con estructura de madera y siluetas folclóricas chapacas.',
-    image: `${IMG}/07-jardin-pozo.webp`,
-    panorama: { hfov: 180, floorRatio: 0.34, ceilingRatio: 0.27, radius: 7.5, initialYaw: 0, initialPitch: 2 },
+    image: `${IMG}/07-jardin-pozo-360.jpg`,
+    imageMobile: `${IMG}/07-jardin-pozo-360-m.jpg`,
+    thumbnail: `${IMG}/thumbs/07-jardin-pozo.jpg`,
+    panorama: { equirectangular: true, hfov: 128, floorRatio: 0.26, ceilingRatio: 0.24, radius: 8, initialYaw: 0, initialPitch: 0 },
     models: models('07-jardin-pozo'),
     modelTransform: SPLAT_DEFAULT,
     walkRadius: 3,
     nav: [
-      { target: 'patio-mural', label: 'Volver al patio', u: 0.86, distance: 3 },
+      { target: 'patio-mural', label: 'Volver al patio', u: 0.72, distance: 3.4 },
       { target: 'exterior-fachada', label: 'Salir a la calle', u: 0.1, distance: 3.2 },
     ],
     hotspots: [
@@ -600,9 +618,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Pozo circular de piedra con su estructura de madera para la roldana. Antes del agua potable, proveía a la casa de agua para beber, cocinar y regar la huerta.',
         image: `${IMG}/07-jardin-pozo.webp`,
-        imagePosition: '56% 60%',
+        imagePosition: '62% 70%',
         icon: 'well',
-        at: { u: 0.56, v: 0.6 },
+        at: { u: 0.565, v: 0.59 },
       },
       {
         id: 'higuera',
@@ -611,9 +629,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'La higuera es infaltable en las casas del valle chapaco. Sus frutos se comían frescos o se convertían en dulces y arropes caseros.',
         image: `${IMG}/07-jardin-pozo.webp`,
-        imagePosition: '50% 35%',
+        imagePosition: '50% 30%',
         icon: 'tree',
-        at: { u: 0.5, v: 0.35 },
+        at: { u: 0.49, v: 0.37 },
       },
       {
         id: 'siluetas-chapacas',
@@ -622,9 +640,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Las siluetas pintadas representan al chapaco con sombrero y poncho y a la chapaca con su pollera, bailando la cueca tarijeña: un homenaje a la música, la copla y la alegría del valle.',
         image: `${IMG}/07-jardin-pozo.webp`,
-        imagePosition: '34% 55%',
+        imagePosition: '15% 60%',
         icon: 'info',
-        at: { u: 0.34, v: 0.55 },
+        at: { u: 0.31, v: 0.54 },
       },
     ],
     guide: {

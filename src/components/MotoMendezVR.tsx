@@ -37,6 +37,7 @@ export default function MotoMendezVR() {
   const guideRef = useRef<GuidePlayerHandle | null>(null)
 
   const [engineReady, setEngineReady] = useState(false)
+  const [engineError, setEngineError] = useState<string | null>(null)
   const [started, setStarted] = useState(false)
   const [spaceId, setSpaceId] = useState<SpaceId>(INITIAL_SPACE)
   const [past, setPast] = useState(false)
@@ -80,22 +81,28 @@ export default function MotoMendezVR() {
     if (!containerRef.current || !labelsRef.current) return
     let cancelled = false
     let engine: Engine | null = null
-    void import('./moto-mendez/engine').then(({ MotoMendezEngine }) => {
-      if (cancelled || !containerRef.current || !labelsRef.current) return
-      const instance = new MotoMendezEngine(containerRef.current, labelsRef.current, {
-        onNavigate: (t) => handlers.current.navigate(t),
-        onHotspot: (h) => handlers.current.setHotspot(h),
-        onRenderMode: (m) => handlers.current.setRenderMode(m),
-        onImmersiveChange: (m) => handlers.current.setImmersive(m),
+    setEngineError(null)
+    void import('./moto-mendez/engine')
+      .then(({ MotoMendezEngine }) => {
+        if (cancelled || !containerRef.current || !labelsRef.current) return
+        const instance = new MotoMendezEngine(containerRef.current, labelsRef.current, {
+          onNavigate: (t) => handlers.current.navigate(t),
+          onHotspot: (h) => handlers.current.setHotspot(h),
+          onRenderMode: (m) => handlers.current.setRenderMode(m),
+          onImmersiveChange: (m) => handlers.current.setImmersive(m),
+        })
+        engine = instance
+        instance.registerSpaces(MOTO_MENDEZ_SPACES)
+        engineRef.current = instance
+        setEngineReady(true)
+        void MotoMendezEngine.isXRSupported().then((ok) => {
+          if (!cancelled) setXrSupported(ok)
+        })
       })
-      engine = instance
-      instance.registerSpaces(MOTO_MENDEZ_SPACES)
-      engineRef.current = instance
-      setEngineReady(true)
-      void MotoMendezEngine.isXRSupported().then((ok) => {
-        if (!cancelled) setXrSupported(ok)
+      .catch((err) => {
+        if (import.meta.env.DEV) console.error('[MotoMendezVR] Error al iniciar motor 3D', err)
+        if (!cancelled) setEngineError('No se pudo iniciar el visor 3D (WebGL no disponible en este navegador).')
       })
-    })
     return () => {
       cancelled = true
       engine?.dispose()
@@ -136,6 +143,7 @@ export default function MotoMendezVR() {
 
   useEffect(() => {
     if (!started) return
+    engineRef.current?.setPreloadEnabled(true)
     const t = window.setTimeout(() => setShowHints(false), 6500)
     return () => window.clearTimeout(t)
   }, [started])
@@ -243,7 +251,13 @@ export default function MotoMendezVR() {
             <div className="flex items-center gap-2">
               <span className="glass flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-semibold tracking-[0.14em] text-oro-300 uppercase">
                 <Icon name={renderMode === 'panorama' ? 'photo' : 'cube'} size={12} />
-                {renderMode === 'panorama' ? 'Foto real inmersiva 3D' : renderMode === 'splat' ? '3D Gaussian Splat' : 'Modelo 3D'}
+                {renderMode === 'panorama'
+                  ? space.panorama.equirectangular
+                    ? 'Panorámica 360°'
+                    : 'Foto real inmersiva 3D'
+                  : renderMode === 'splat'
+                    ? '3D Gaussian Splat'
+                    : 'Modelo 3D'}
               </span>
               {gyroOn && (
                 <span className="glass flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-semibold tracking-[0.14em] text-oro-300 uppercase">
@@ -317,7 +331,7 @@ export default function MotoMendezVR() {
         </div>
       )}
 
-      {!started && <Intro onEnter={enter} ready={engineReady} />}
+      {!started && <Intro onEnter={enter} ready={engineReady} error={engineError} />}
     </div>
   )
 }
@@ -388,8 +402,12 @@ function IconButton(props: { label: string; icon: Parameters<typeof Icon>[0]['na
 
 function Joystick({ onMove }: { onMove: (x: number, y: number) => void }) {
   const baseRef = useRef<HTMLDivElement>(null)
+  const onMoveRef = useRef(onMove)
+  onMoveRef.current = onMove
   const [knob, setKnob] = useState({ x: 0, y: 0, active: false })
   const R = 30
+
+  useEffect(() => () => onMoveRef.current(0, 0), [])
 
   const update = (e: RPointerEvent) => {
     const rect = baseRef.current!.getBoundingClientRect()
@@ -568,7 +586,7 @@ const GuidePlayer = forwardRef<
           {unavailable ? 'La narración por voz no está disponible en este navegador.' : `«${n.cueText}»`}
         </p>
       )}
-      {n.source === 'tts' && (
+      {n.source === 'tts' && import.meta.env.DEV && (
         <p className="mt-1 px-1 text-[9px] tracking-wide text-crema-100/35 uppercase">Voz sintetizada · agrega el .mp3 para la narración original</p>
       )}
     </section>
@@ -613,6 +631,7 @@ function HotspotModal({ hotspot, past, onClose }: { hotspot: InfoHotspot; past: 
             className="h-full w-full object-cover"
             style={{ objectPosition: hotspot.imagePosition ?? 'center', filter: past ? 'sepia(0.6) saturate(0.85)' : undefined }}
             loading="lazy"
+            decoding="async"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-tierra-900 via-transparent to-transparent" />
           <button
@@ -717,7 +736,15 @@ function MapSheet({ current, onSelect, onClose }: { current: SpaceId; onSelect: 
                     active ? 'border-oro-400/60 bg-oro-400/10' : 'border-crema-100/10 bg-crema-100/[0.03] hover:bg-crema-100/[0.07]'
                   }`}
                 >
-                  <img src={s.image} alt="" loading="lazy" className="h-14 w-14 shrink-0 rounded-xl object-cover" />
+                  <img
+                    src={s.thumbnail ?? s.image}
+                    alt=""
+                    width={56}
+                    height={56}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-14 w-14 shrink-0 rounded-xl object-cover"
+                  />
                   <div className="min-w-0 flex-1">
                     <p className="text-[9px] font-semibold tracking-[0.16em] text-oro-400 uppercase">
                       {s.order} · {s.level}
@@ -744,10 +771,16 @@ function MapSheet({ current, onSelect, onClose }: { current: SpaceId; onSelect: 
 /*  Portada                                                                    */
 /* ========================================================================== */
 
-function Intro({ onEnter, ready }: { onEnter: () => void; ready: boolean }) {
+function Intro({ onEnter, ready, error }: { onEnter: () => void; ready: boolean; error: string | null }) {
   return (
     <div className="absolute inset-0 z-50 flex flex-col justify-end overflow-hidden bg-tierra-950">
-      <img src="/images/moto-mendez/01-fachada.webp" alt="Fachada de la Casa del Moto Méndez" className="mm-kenburns absolute inset-0 h-full w-full object-cover" />
+      <img
+        src="/images/moto-mendez/intro-fachada.jpg"
+        alt="Fachada de la Casa del Moto Méndez"
+        decoding="async"
+        fetchPriority="high"
+        className="mm-kenburns absolute inset-0 h-full w-full object-cover"
+      />
       <div className="absolute inset-0 bg-gradient-to-t from-tierra-950 via-tierra-950/70 to-tierra-950/10" />
       <div className="relative px-6 pb-[calc(env(safe-area-inset-bottom)+28px)]">
         <p className="mb-2 text-[10px] font-semibold tracking-[0.28em] text-oro-400 uppercase">Huella Chapaca · San Lorenzo, Tarija</p>
@@ -760,7 +793,7 @@ function Intro({ onEnter, ready }: { onEnter: () => void; ready: boolean }) {
         <div className="my-5 h-px w-16 bg-gradient-to-r from-oro-400 to-transparent" />
         <ul className="mb-6 grid grid-cols-2 gap-2 text-[11px] text-crema-100/80">
           {[
-            ['cube', '7 ambientes en 3D'],
+            ['cube', '7 ambientes en 360°'],
             ['clock', 'Viaje a 1820'],
             ['volume', 'Guía narrada'],
             ['vr', 'Gafas VR y giroscopio'],
@@ -771,15 +804,28 @@ function Intro({ onEnter, ready }: { onEnter: () => void; ready: boolean }) {
             </li>
           ))}
         </ul>
-        <button
-          type="button"
-          onClick={onEnter}
-          disabled={!ready}
-          className="mm-glow flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-vino-700 to-vino-600 py-4 font-serif text-lg text-crema-50 shadow-2xl transition active:scale-[0.99] disabled:opacity-60"
-        >
-          Entrar y recorrer la casa
-          <Icon name="arrow" size={18} className="rotate-90 text-oro-300" />
-        </button>
+        {error ? (
+          <div className="glass rounded-2xl border-vino-500/50 px-4 py-3 text-center text-xs text-crema-50" role="alert">
+            <p>{error}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-2 rounded-xl bg-vino-700 px-4 py-1.5 text-[11px] font-semibold text-crema-50"
+            >
+              Reintentar
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onEnter}
+            disabled={!ready}
+            className="mm-glow flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-vino-700 to-vino-600 py-4 font-serif text-lg text-crema-50 shadow-2xl transition active:scale-[0.99] disabled:opacity-60"
+          >
+            {ready ? 'Entrar y recorrer la casa' : 'Preparando recorrido 360°…'}
+            <Icon name="arrow" size={18} className="rotate-90 text-oro-300" />
+          </button>
+        )}
         <p className="mt-4 text-center text-[11px] tracking-[0.22em] text-oro-300/80 uppercase">«San Lorenzo te conquista»</p>
       </div>
     </div>

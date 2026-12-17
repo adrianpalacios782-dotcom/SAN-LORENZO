@@ -34,6 +34,9 @@ const EYE_HEIGHT = 1.6
 const DEG = Math.PI / 180
 const GAZE_DWELL = 1.6 // segundos mirando un punto para activarlo en VR
 const MOVE_SPEED = 1.5 // m/s
+const GYRO_CAM_Q = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2)
+const Z_AXIS = new THREE.Vector3(0, 0, 1)
+const Y_AXIS = new THREE.Vector3(0, 1, 0)
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 
@@ -224,14 +227,14 @@ function createGradeMaterial(map: THREE.Texture, feather: number, side: THREE.Si
 
 /** Fondo 360° difuminado generado desde la propia foto (sin ctx.filter: compatible con Safari). */
 function createBackdropTexture(img: CanvasImageSource & { width: number; height: number }, hfovDeg: number) {
-  const W = 1024
-  const H = 512
+  const W = 256
+  const H = 128
   const c = document.createElement('canvas')
   c.width = W
   c.height = H
   const ctx = c.getContext('2d')!
   ctx.drawImage(img, 0, 0, W, H)
-  const span = clamp((W * hfovDeg) / 360, 120, W)
+  const span = clamp((W * hfovDeg) / 360, 48, W)
   const y0 = H * 0.2
   const h = H * 0.6
   const x0 = W / 2 - span / 2
@@ -385,10 +388,22 @@ export class MotoMendezEngine {
   private wasActive = false
   private viewW = 1
   private viewH = 1
+  private readonly isTouch: boolean
+  private readonly isLowMem: boolean
   private readonly maxDpr: number
   private readonly maxAnisotropy: number
+  private readonly maxCachedTextures: number
+  private preloadEnabled = false
+  private activeImageUrl = ''
+  private userZoomed = false
+  private xrLines: THREE.Line[] = []
   private tmpV = new THREE.Vector3()
   private tmpV2 = new THREE.Vector3()
+  private tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ')
+  private tmpQ = new THREE.Quaternion()
+  private tmpQ2 = new THREE.Quaternion()
+  private tmpMat4 = new THREE.Matrix4()
+  private tmpNdc = new THREE.Vector2()
 
   constructor(
     private container: HTMLElement,
@@ -397,14 +412,20 @@ export class MotoMendezEngine {
   ) {
     const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
     const touch = coarse || navigator.maxTouchPoints > 0
+    const devMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+    this.isTouch = touch
+    this.isLowMem = touch || (typeof devMem === 'number' && devMem <= 4)
     this.maxDpr = touch ? 1.5 : 2
     this.maxAnisotropy = touch ? 4 : 8
+    this.maxCachedTextures = this.isLowMem ? 3 : 4
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' })
     this.applyPixelRatio()
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.xr.enabled = true
     this.renderer.setClearColor(0x140b08)
     const canvas = this.renderer.domElement
+    canvas.addEventListener('webglcontextlost', this.onContextLost, false)
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
     canvas.style.display = 'block'
     canvas.style.width = '100%'
     canvas.style.height = '100%'
@@ -455,6 +476,18 @@ export class MotoMendezEngine {
 
   /* ------------------------------ Carga de salas ----------------------------- */
 
+  /** Elige la textura más liviana en móviles/poca RAM y la completa en escritorio. */
+  private imageUrlFor(space: MotoMendezSpace): string {
+    return this.isLowMem && space.imageMobile ? space.imageMobile : space.image
+  }
+
+  /** Habilita la precarga de salas vecinas (llamar recién cuando el usuario entra al recorrido). */
+  setPreloadEnabled(enabled: boolean) {
+    const was = this.preloadEnabled
+    this.preloadEnabled = enabled
+    if (enabled && !was && this.space) this.preloadNeighbors(this.space)
+  }
+
   /** Carga un ambiente. Muestra la foto inmersiva al instante y, si existe, sustituye por el modelo 3D. */
   async loadSpace(space: MotoMendezSpace, past: boolean): Promise<RenderMode> {
     const token = ++this.loadToken
@@ -463,7 +496,9 @@ export class MotoMendezEngine {
     this.candle = space.past.lighting === 'candle' ? 1 : 0
     this.closeInfoPanel()
 
-    const texture = await this.loadTexture(space.image)
+    const imgUrl = this.imageUrlFor(space)
+    this.activeImageUrl = imgUrl
+    const texture = await this.loadTexture(imgUrl)
     if (token !== this.loadToken || this.disposed) return this.mode
 
     this.clearSpace()
@@ -472,25 +507,43 @@ export class MotoMendezEngine {
     this.spaceGroup = group
     this.scene.add(group)
 
-    // --- Entorno fotográfico de respaldo (siempre se construye: aparece de inmediato) ---
-    const img = texture.image as HTMLImageElement
-    const aspect = img.width / img.height
-    this.surface = new PhotoSurface(space.panorama, aspect)
-    const photoMat = createGradeMaterial(texture, 0.07)
-    const photo = new THREE.Mesh(this.surface.buildGeometry(), photoMat)
-    photo.name = 'photo'
-    photo.renderOrder = 1
-    const backdropTex = this.getBackdrop(space.image, img, space.panorama.hfov)
-    const backMat = createGradeMaterial(backdropTex, 0, THREE.DoubleSide)
-    const backdrop = new THREE.Mesh(new THREE.SphereGeometry(60, 48, 24), backMat)
-    backdrop.name = 'backdrop'
-    backdrop.scale.x = -1
-    backdrop.rotation.y = -Math.PI / 2
     const panoGroup = new THREE.Group()
     panoGroup.name = 'panorama'
-    panoGroup.add(backdrop, photo)
-    group.add(panoGroup)
-    this.gradeMaterials = [photoMat, backMat]
+
+    if (space.panorama.equirectangular) {
+      // Panorámica 360° completa: una sola esfera, sin backdrop difuminado.
+      this.surface = null
+      texture.wrapS = THREE.RepeatWrapping
+      const sphereMat = createGradeMaterial(texture, 0, THREE.DoubleSide)
+      const segW = this.isTouch ? 36 : 48
+      const segH = this.isTouch ? 18 : 24
+      const sphere = new THREE.Mesh(new THREE.SphereGeometry(60, segW, segH), sphereMat)
+      sphere.name = 'photo360'
+      sphere.scale.x = -1
+      sphere.rotation.y = -Math.PI / 2
+      panoGroup.add(sphere)
+      group.add(panoGroup)
+      this.gradeMaterials = [sphereMat]
+    } else {
+      // --- Entorno fotográfico de respaldo (foto parcial + fondo 360° difuminado) ---
+      const img = texture.image as HTMLImageElement
+      const aspect = img.width / img.height
+      this.surface = new PhotoSurface(space.panorama, aspect)
+      const photoMat = createGradeMaterial(texture, 0.07)
+      const seg = this.isTouch ? 64 : 96
+      const photo = new THREE.Mesh(this.surface.buildGeometry(seg, seg), photoMat)
+      photo.name = 'photo'
+      photo.renderOrder = 1
+      const backdropTex = this.getBackdrop(imgUrl, img, space.panorama.hfov)
+      const backMat = createGradeMaterial(backdropTex, 0, THREE.DoubleSide)
+      const backdrop = new THREE.Mesh(new THREE.SphereGeometry(60, this.isTouch ? 32 : 48, this.isTouch ? 16 : 24), backMat)
+      backdrop.name = 'backdrop'
+      backdrop.scale.x = -1
+      backdrop.rotation.y = -Math.PI / 2
+      panoGroup.add(backdrop, photo)
+      group.add(panoGroup)
+      this.gradeMaterials = [photoMat, backMat]
+    }
 
     this.walkRadius = space.walkRadius ?? 2
     this.resetView(space)
@@ -569,20 +622,41 @@ export class MotoMendezEngine {
 
   private loadTexture(url: string): Promise<THREE.Texture> {
     let p = this.textureCache.get(url)
-    if (!p) {
-      p = this.loadImage(url).then((img) => {
-        const t = new THREE.Texture(img)
-        t.colorSpace = THREE.SRGBColorSpace
-        t.anisotropy = Math.min(this.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy())
-        t.generateMipmaps = true
-        t.minFilter = THREE.LinearMipmapLinearFilter
-        t.needsUpdate = true
-        return t
-      })
-      p.catch(() => this.textureCache.delete(url))
+    if (p) {
+      // Actualizar orden LRU.
+      this.textureCache.delete(url)
       this.textureCache.set(url, p)
+      return p
     }
+    p = this.loadImage(url).then((img) => {
+      const t = new THREE.Texture(img)
+      t.colorSpace = THREE.SRGBColorSpace
+      t.anisotropy = Math.min(this.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy())
+      t.generateMipmaps = true
+      t.minFilter = THREE.LinearMipmapLinearFilter
+      t.needsUpdate = true
+      return t
+    })
+    p.catch(() => this.textureCache.delete(url))
+    this.textureCache.set(url, p)
+    this.evictOldTextures()
     return p
+  }
+
+  /** Libera texturas más antiguas para no saturar VRAM en celulares. */
+  private evictOldTextures() {
+    const activeUrl = this.activeImageUrl
+    for (const [url, promise] of this.textureCache) {
+      if (this.textureCache.size <= this.maxCachedTextures) break
+      if (url === activeUrl) continue
+      this.textureCache.delete(url)
+      void promise.then((t) => t.dispose()).catch(() => undefined)
+      const bd = this.backdropCache.get(url)
+      if (bd) {
+        bd.dispose()
+        this.backdropCache.delete(url)
+      }
+    }
   }
 
   /** Carga la imagen y espera a que esté decodificada antes de subirla a GPU. */
@@ -609,22 +683,27 @@ export class MotoMendezEngine {
   }
 
   private preloadNeighbors(space: MotoMendezSpace) {
-    // Precarga silenciosa de las fotos de las salas conectadas (se omite en ahorro de datos o 2G).
+    // Solo precarga una vez iniciado el recorrido; se omite en ahorro de datos o redes lentas.
+    if (!this.preloadEnabled) return
     const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
-    if (conn?.saveData || (conn?.effectiveType && /(^|-)2g$/.test(conn.effectiveType))) return
-    const run = () =>
-      space.nav.forEach((n) => {
+    if (conn?.saveData || (conn?.effectiveType && /(^|-)[23]g$/.test(conn.effectiveType))) return
+    const limit = this.isLowMem ? 1 : 2
+    const targets = space.nav.slice(0, limit)
+    const run = () => {
+      if (this.disposed || this.space !== space) return
+      targets.forEach((n) => {
         const url = this.imageFor(n.target)
-        if (url) this.loadTexture(url).catch(() => undefined)
+        if (url && !this.textureCache.has(url)) this.loadTexture(url).catch(() => undefined)
       })
-    if ('requestIdleCallback' in window) window.requestIdleCallback(run)
-    else setTimeout(run, 800)
+    }
+    if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 2500 })
+    else setTimeout(run, 900)
   }
 
   private neighborImages = new Map<SpaceId, string>()
   /** Registro de imágenes de salas para la precarga (lo llena el componente). */
   registerSpaces(spaces: MotoMendezSpace[]) {
-    spaces.forEach((s) => this.neighborImages.set(s.id, s.image))
+    spaces.forEach((s) => this.neighborImages.set(s.id, this.imageUrlFor(s)))
   }
   private imageFor(id: SpaceId) {
     return this.neighborImages.get(id) ?? ''
@@ -646,9 +725,18 @@ export class MotoMendezEngine {
     this.events.onRenderMode(mode)
   }
 
+  /** FOV base responsivo: amplía ligeramente en móviles verticales para evitar efecto túnel. */
+  private baseFov() {
+    const aspect = this.viewW / Math.max(1, this.viewH)
+    return aspect < 1 ? clamp(72 + (1 - aspect) * 24, 72, 86) : 72
+  }
+
   private resetView(space: MotoMendezSpace) {
     this.yaw = -(space.panorama.initialYaw ?? 0) * DEG
     this.pitch = (space.panorama.initialPitch ?? 0) * DEG
+    this.userZoomed = false
+    this.camera.fov = this.baseFov()
+    this.camera.updateProjectionMatrix()
     this.rig.position.set(0, this.immersive === 'xr' ? -EYE_HEIGHT : 0, 0)
     this.lookVel.set(0, 0)
     this.gyroAlign = null
@@ -658,13 +746,19 @@ export class MotoMendezEngine {
 
   private hotspotWorld(h: InfoHotspot): THREE.Vector3 {
     if (this.mode !== 'panorama' && h.position3d) return new THREE.Vector3(...h.position3d)
-    return this.surface ? this.surface.point(h.at.u, h.at.v, 0.94) : new THREE.Vector3(0, 0, -4)
+    if (this.surface) return this.surface.point(h.at.u, h.at.v, 0.94)
+    // Proyección esférica exacta para panorámicas equirectangulares 360° (u: 0..1 → 360°, v: 0..1 → 180°).
+    const theta = (h.at.u - 0.5) * Math.PI * 2
+    const phi = (0.5 - h.at.v) * Math.PI
+    const r = 5.5
+    return new THREE.Vector3(Math.sin(theta) * Math.cos(phi) * r, Math.sin(phi) * r, -Math.cos(theta) * Math.cos(phi) * r)
   }
 
   private navWorld(n: NavHotspot): THREE.Vector3 {
     if (this.mode !== 'panorama' && n.position3d) return new THREE.Vector3(...n.position3d)
-    const hfov = (this.space?.panorama.hfov ?? 90) * DEG
-    const theta = (n.u - 0.5) * hfov
+    const theta = this.space?.panorama.equirectangular
+      ? (n.u - 0.5) * Math.PI * 2
+      : (n.u - 0.5) * ((this.space?.panorama.hfov ?? 90) * DEG)
     const d = n.distance ?? 3
     return new THREE.Vector3(Math.sin(theta) * d, -EYE_HEIGHT + 0.03, -Math.cos(theta) * d)
   }
@@ -871,7 +965,8 @@ export class MotoMendezEngine {
   }
 
   zoom(delta: number) {
-    this.camera.fov = clamp(this.camera.fov + delta, 30, 90)
+    this.userZoomed = true
+    this.camera.fov = clamp(this.camera.fov + delta, 32, 92)
     this.camera.updateProjectionMatrix()
     this.invalidate()
   }
@@ -885,8 +980,16 @@ export class MotoMendezEngine {
     el.addEventListener('wheel', this.onWheel, { passive: false })
     window.addEventListener('keydown', this.onKey)
     window.addEventListener('keyup', this.onKey)
+    window.addEventListener('blur', this.onWindowBlur)
     window.addEventListener('orientationchange', this.onScreenOrientation)
     this.onScreenOrientation()
+  }
+
+  private onWindowBlur = () => {
+    this.keys.clear()
+    this.pointers.clear()
+    this.move.set(0, 0)
+    this.lookVel.set(0, 0)
   }
 
   private onPointerDown = (e: PointerEvent) => {
@@ -921,8 +1024,9 @@ export class MotoMendezEngine {
       this.lookVel.set((dx * k) / dt, this.gyroEnabled ? 0 : (dy * k) / dt)
     } else if (this.pointers.size === 2) {
       const d = this.pointerDistance()
-      if (this.pinch.dist > 0) {
-        this.camera.fov = clamp((this.pinch.fov * this.pinch.dist) / d, 30, 90)
+      if (this.pinch.dist > 0 && d > 0) {
+        this.userZoomed = true
+        this.camera.fov = clamp((this.pinch.fov * this.pinch.dist) / d, 32, 92)
         this.camera.updateProjectionMatrix()
       }
     }
@@ -971,8 +1075,8 @@ export class MotoMendezEngine {
 
   private handleTap(clientX: number, clientY: number) {
     const rect = this.renderer.domElement.getBoundingClientRect()
-    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
-    this.raycaster.setFromCamera(ndc, this.camera)
+    this.tmpNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
+    this.raycaster.setFromCamera(this.tmpNdc, this.camera)
     const hit = this.raycaster.intersectObjects(this.navRings, true)[0]
     if (hit) {
       const target = this.targets.find((t) => t.object === hit.object || t.object === hit.object.parent)
@@ -1024,11 +1128,12 @@ export class MotoMendezEngine {
   private onDeviceOrientation = (e: DeviceOrientationEvent) => {
     if (e.alpha === null || e.beta === null || e.gamma === null) return
     this.gyroHasData = true
-    const euler = new THREE.Euler(e.beta * DEG, e.alpha * DEG, -e.gamma * DEG, 'YXZ')
-    const q = new THREE.Quaternion().setFromEuler(euler)
-    q.multiply(new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2)) // cámara mira por el dorso del teléfono
-    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -this.screenOrient))
-    this.gyroQ.copy(q)
+    this.tmpEuler.set(e.beta * DEG, e.alpha * DEG, -e.gamma * DEG, 'YXZ')
+    this.tmpQ.setFromEuler(this.tmpEuler)
+    this.tmpQ.multiply(GYRO_CAM_Q) // cámara mira por el dorso del teléfono
+    this.tmpQ2.setFromAxisAngle(Z_AXIS, -this.screenOrient)
+    this.tmpQ.multiply(this.tmpQ2)
+    this.gyroQ.copy(this.tmpQ)
     this.invalidate()
   }
 
@@ -1078,6 +1183,7 @@ export class MotoMendezEngine {
         new THREE.LineBasicMaterial({ color: 0xe2bd73, transparent: true, opacity: 0.6 }),
       )
       ctrl.add(line)
+      this.xrLines.push(line)
       this.rig.add(ctrl)
     }
   }
@@ -1087,9 +1193,9 @@ export class MotoMendezEngine {
       this.closeInfoPanel()
       return
     }
-    const m = new THREE.Matrix4().extractRotation(ctrl.matrixWorld)
+    this.tmpMat4.extractRotation(ctrl.matrixWorld)
     this.raycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld)
-    this.raycaster.ray.direction.set(0, 0, -1).applyMatrix4(m)
+    this.raycaster.ray.direction.set(0, 0, -1).applyMatrix4(this.tmpMat4)
     this.raycaster.camera = this.renderer.xr.getCamera()
     this.pickTarget()?.activate()
   }
@@ -1160,7 +1266,7 @@ export class MotoMendezEngine {
   /* ---------------------------- Objetos auxiliares --------------------------- */
 
   private createDust() {
-    const N = 260
+    const N = this.isTouch ? 120 : 240
     const pos = new Float32Array(N * 3)
     for (let i = 0; i < N; i++) {
       pos[i * 3] = (Math.random() - 0.5) * 8
@@ -1209,6 +1315,7 @@ export class MotoMendezEngine {
     this.viewW = w
     this.viewH = h
     this.camera.aspect = w / h
+    if (!this.userZoomed) this.camera.fov = this.baseFov()
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(w, h, false)
     this.stereo.setSize(w, h)
@@ -1251,9 +1358,9 @@ export class MotoMendezEngine {
     if (!xr) {
       if (this.gyroEnabled && this.gyroHasData) {
         if (!this.gyroAlign) {
-          const f = new THREE.Vector3(0, 0, -1).applyQuaternion(this.gyroQ)
+          const f = this.tmpV.set(0, 0, -1).applyQuaternion(this.gyroQ)
           const heading = Math.atan2(-f.x, -f.z)
-          this.gyroAlign = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -heading)
+          this.gyroAlign = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, -heading)
         }
         this.camera.quaternion.copy(this.gyroAlign).multiply(this.gyroQ)
       } else if (!this.gyroEnabled) {
@@ -1328,6 +1435,7 @@ export class MotoMendezEngine {
     if (!this.dust.visible) return
     this.camera.getWorldPosition(this.tmpV)
     this.dust.position.copy(this.tmpV)
+    if (dt <= 0) return
     const pos = this.dust.geometry.getAttribute('position') as THREE.BufferAttribute
     const arr = pos.array as Float32Array
     for (let i = 0; i < arr.length; i += 3) {
@@ -1361,6 +1469,16 @@ export class MotoMendezEngine {
     }
   }
 
+  private onContextLost = (e: Event) => {
+    e.preventDefault()
+    this.renderer.setAnimationLoop(null)
+  }
+
+  private onContextRestored = () => {
+    this.invalidate()
+    this.renderer.setAnimationLoop(() => this.tick())
+  }
+
   /* -------------------------------- Limpieza -------------------------------- */
 
   dispose() {
@@ -1369,6 +1487,8 @@ export class MotoMendezEngine {
     this.renderer.setAnimationLoop(null)
     this.resizeObs.disconnect()
     const el = this.renderer.domElement
+    el.removeEventListener('webglcontextlost', this.onContextLost)
+    el.removeEventListener('webglcontextrestored', this.onContextRestored)
     el.removeEventListener('pointerdown', this.onPointerDown)
     el.removeEventListener('pointermove', this.onPointerMove)
     el.removeEventListener('pointerup', this.onPointerUp)
@@ -1376,6 +1496,7 @@ export class MotoMendezEngine {
     el.removeEventListener('wheel', this.onWheel)
     window.removeEventListener('keydown', this.onKey)
     window.removeEventListener('keyup', this.onKey)
+    window.removeEventListener('blur', this.onWindowBlur)
     window.removeEventListener('orientationchange', this.onScreenOrientation)
     window.removeEventListener('deviceorientation', this.onDeviceOrientation)
     void this.renderer.xr.getSession()?.end()
@@ -1386,6 +1507,9 @@ export class MotoMendezEngine {
     this.markerTextures.info.dispose()
     this.markerTextures.nav.dispose()
     disposeObject(this.dust, true)
+    disposeObject(this.reticle, true)
+    this.xrLines.forEach((l) => disposeObject(l, true))
+    this.xrLines = []
     this.renderer.dispose()
     el.remove()
   }
