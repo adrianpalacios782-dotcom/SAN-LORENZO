@@ -386,6 +386,7 @@ export class MotoMendezEngine {
   private viewW = 1
   private viewH = 1
   private readonly maxDpr: number
+  private readonly maxAnisotropy: number
   private tmpV = new THREE.Vector3()
   private tmpV2 = new THREE.Vector3()
 
@@ -395,7 +396,9 @@ export class MotoMendezEngine {
     private events: EngineEvents,
   ) {
     const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
-    this.maxDpr = coarse || navigator.maxTouchPoints > 0 ? 1.5 : 2
+    const touch = coarse || navigator.maxTouchPoints > 0
+    this.maxDpr = touch ? 1.5 : 2
+    this.maxAnisotropy = touch ? 4 : 8
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' })
     this.applyPixelRatio()
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -503,6 +506,7 @@ export class MotoMendezEngine {
 
   private async tryUpgradeToModel(space: MotoMendezSpace, past: boolean, token: number, panoGroup: THREE.Group) {
     const candidates: ModelSource[] = past ? [...space.models.past, ...space.models.present] : space.models.present
+    if (candidates.length === 0) return
     for (const src of candidates) {
       if (token !== this.loadToken) return
       if (!(await this.exists(src.url))) continue
@@ -525,7 +529,7 @@ export class MotoMendezEngine {
         this.buildHotspots(space)
         return
       } catch (err) {
-        console.warn(`[MotoMendezVR] No se pudo cargar ${src.url}, se usa la foto inmersiva.`, err)
+        if (import.meta.env.DEV) console.warn(`[MotoMendezVR] No se pudo cargar ${src.url}, se usa la foto inmersiva.`, err)
       }
     }
   }
@@ -566,17 +570,33 @@ export class MotoMendezEngine {
   private loadTexture(url: string): Promise<THREE.Texture> {
     let p = this.textureCache.get(url)
     if (!p) {
-      p = new THREE.TextureLoader().loadAsync(url).then((t) => {
+      p = this.loadImage(url).then((img) => {
+        const t = new THREE.Texture(img)
         t.colorSpace = THREE.SRGBColorSpace
-        t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy())
+        t.anisotropy = Math.min(this.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy())
         t.generateMipmaps = true
         t.minFilter = THREE.LinearMipmapLinearFilter
+        t.needsUpdate = true
         return t
       })
       p.catch(() => this.textureCache.delete(url))
       this.textureCache.set(url, p)
     }
     return p
+  }
+
+  /** Carga la imagen y espera a que esté decodificada antes de subirla a GPU. */
+  private loadImage(url: string): Promise<HTMLImageElement> {
+    return new Promise((resolve, reject) => {
+      const img = new Image()
+      img.decoding = 'async'
+      img.onerror = () => reject(new Error(`No se pudo cargar la imagen: ${url}`))
+      img.onload = () => {
+        if (typeof img.decode === 'function') img.decode().then(() => resolve(img), () => resolve(img))
+        else resolve(img)
+      }
+      img.src = url
+    })
   }
 
   private getBackdrop(url: string, img: HTMLImageElement, hfov: number) {
@@ -1036,7 +1056,7 @@ export class MotoMendezEngine {
       this.rig.position.y = floor ? -EYE_HEIGHT : 0
       return true
     } catch (err) {
-      console.warn('[MotoMendezVR] WebXR no disponible', err)
+      if (import.meta.env.DEV) console.warn('[MotoMendezVR] WebXR no disponible', err)
       return false
     }
   }

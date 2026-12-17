@@ -126,12 +126,21 @@ export interface MotoMendezSpace {
 const IMG = '/images/moto-mendez'
 const MODELS = '/models/moto-mendez'
 
+/**
+ * Poner en `true` cuando se suban modelos 3D reales (.spz/.ply/.glb) a
+ * `public/models/moto-mendez/`; mientras esté en `false` no se sondea el servidor.
+ */
+const MODELS_ENABLED = false
+
 /** Genera las rutas candidatas (.spz → .ply → .glb) para un archivo base. */
-const modelCandidates = (base: string): ModelSource[] => [
-  { url: `${MODELS}/${base}.spz`, format: 'spz' },
-  { url: `${MODELS}/${base}.ply`, format: 'ply' },
-  { url: `${MODELS}/${base}.glb`, format: 'glb' },
-]
+const modelCandidates = (base: string): ModelSource[] =>
+  MODELS_ENABLED
+    ? [
+        { url: `${MODELS}/${base}.spz`, format: 'spz' },
+        { url: `${MODELS}/${base}.ply`, format: 'ply' },
+        { url: `${MODELS}/${base}.glb`, format: 'glb' },
+      ]
+    : []
 
 const models = (base: string) => ({
   present: modelCandidates(base),

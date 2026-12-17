@@ -22,7 +22,8 @@
 - Narration: `useGuideNarration.ts` HEAD-probes the room MP3 only when `guide.audio` is non-empty (currently empty in all rooms → direct `speechSynthesis` es-ES fallback), and drives subtitles from `guide.cues`. The hook lives inside `GuidePlayer` (always mounted, `forwardRef` handle `play()`); keep it there so the tour doesn't re-render on each narration tick.
 
 ## Engine conventions that surprise
-- Models are found at runtime by HEAD-probing `<base>.spz` → `.ply` → `.glb` (cached in `existsCache`). Dropping a file in `public/models/moto-mendez/` needs no code change; per-candidate 404s are normal.
+- Models are probed at runtime by HEAD `<base>.spz` → `.ply` → `.glb` (cached in `existsCache`) **only when `MODELS_ENABLED` is `true`** in `src/data/motoMendezSpaces.ts` (currently `false`, so there are no `/models/` requests). When uploading models to `public/models/moto-mendez/`, flip the flag.
+- Textures are loaded with `new Image()` + `img.decode()` and a plain `THREE.Texture`; anisotropy is capped at 4 on touch devices and 8 on desktop.
 - Without a model it builds a photo panorama from the still image: `panorama.hfov/floorRatio/ceilingRatio/radius/initialYaw/initialPitch` control framing. Fix framing there, not by editing the photo.
 - Splats from OpenCV-style generators arrive inverted; `SPLAT_DEFAULT` applies `rotation: [Math.PI, 0, 0]`. Per-room overrides go in `modelTransform`.
 - Past mode ("Viajar al pasado") tries `*-1820.spz|ply|glb`, otherwise sepia-filters the present scene; `past.lighting` selects candle vs daylight shader.
@@ -30,6 +31,6 @@
 
 ## Styling & assets
 - Tailwind v4 with no `tailwind.config.js`: design tokens are `@theme` variables in `src/index.css` (e.g. `--color-vino-700`), alongside hand-written `.glass` and animation classes. Add colors and fonts there.
-- Assets are absolute web paths under `public/` (`/images/moto-mendez/`, `/models/moto-mendez/`, `/audio/moto-mendez/`). `vite.config.ts` sets `assetsInclude` for `spz/ply/glb` and `chunkSizeWarningLimit: 1500`, which hides large-bundle warnings.
-- `public/images/moto-mendez/` holds the room and gallery photos as WebP (~1.2 MB total) and is used directly as WebGL textures. Keep new photos as compressed WebP; `OPTIMIZACIONES.md` holds the prioritized perf backlog.
+- Assets are absolute web paths under `public/` (`/images/moto-mendez/`, `/models/moto-mendez/`, `/audio/moto-mendez/`). `vite.config.ts` sets `assetsInclude` for `spz/ply/glb` and `chunkSizeWarningLimit: 1500`, which hides large-bundle warnings. Favicon is `public/favicon.png` (64×64). Google Fonts load non-blocking (`media="print"` + `onload`).
+- `public/images/moto-mendez/` holds the room and gallery photos as WebP (~1.2 MB total) and is used directly as WebGL textures. Keep new photos as compressed WebP; `OPTIMIZACIONES.md` holds the prioritized perf backlog. `vercel.json` sets cache headers for the Vercel prototype deployment.
 - `.env*` is gitignored except `.env.example`; any `VITE_` variable is bundled publicly.

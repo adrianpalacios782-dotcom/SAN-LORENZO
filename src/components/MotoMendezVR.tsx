@@ -112,7 +112,7 @@ export default function MotoMendezVR() {
     engine
       .loadSpace(space, pastRef.current)
       .catch((err) => {
-        console.error(err)
+        if (import.meta.env.DEV) console.error(err)
         notify('No se pudo cargar este ambiente.')
       })
       .finally(() => alive && setLoading(false))
