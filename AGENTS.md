@@ -5,10 +5,10 @@
 - No lint, test, or CI config exists. `package.json` scripts are the only command source of truth.
 
 ## Commands (repo root)
-- Install: `pnpm install`. `node_modules` is pnpm-managed (`.pnpm/`, `.modules.yaml`) and both `pnpm-lock.yaml` and `package-lock.json` exist; avoid `npm install` (it reshuffles the tree). `npm run <script>` works fine against it.
-- Dev: `npm run dev`. Phone/VR testing needs `npm run dev -- --host --open` (what the launcher scripts do).
+- Install: `pnpm install` (only `pnpm-lock.yaml` is tracked). `node_modules` is pnpm-managed (`.pnpm/`, `.modules.yaml`); avoid `npm install` (it reshuffles the tree). `npm run <script>` works fine against it.
+- Dev: `npm run dev`. Phone/VR testing needs `npm run dev -- --host --open` (what `iniciar-dev.sh` does; `.bat` wrappers for Windows).
 - Build (typecheck + bundle): `npm run build` → `tsc -b && vite build` → `dist/`. Preview: `npm run preview -- --host`.
-- `*.sh` (Linux, re-opens in a terminal on double-click) and `*.bat` (Windows) are convenience wrappers: they install deps, chmod `node_modules/.bin`, then run the npm script. Don't duplicate that logic.
+- `iniciar-dev.sh` (Linux, re-opens in a terminal on double-click) and `*.bat` (Windows) are convenience wrappers; the `.sh` installs deps with pnpm if `node_modules` is missing, chmods `node_modules/.bin`, then runs `npm run dev -- --host --open`.
 
 ## Typecheck gotchas (dev server will not catch these)
 - `tsconfig.app.json` enables `strict`, `noUnusedLocals`, `noUnusedParameters`, and `verbatimModuleSyntax`: unused vars/params fail `npm run build`, and type-only imports must use `import type { X }`.
