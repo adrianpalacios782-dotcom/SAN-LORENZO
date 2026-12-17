@@ -584,7 +584,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     summary:
       'Área verde con higuera, pozo circular de piedra con estructura de madera y siluetas folclóricas chapacas.',
     image: `${IMG}/07-jardin-pozo.webp`,
-    panorama: { hfov: 128, floorRatio: 0.26, ceilingRatio: 0.24, radius: 8, initialYaw: 4, initialPitch: 2 },
+    panorama: { hfov: 180, floorRatio: 0.34, ceilingRatio: 0.27, radius: 7.5, initialYaw: 0, initialPitch: 2 },
     models: models('07-jardin-pozo'),
     modelTransform: SPLAT_DEFAULT,
     walkRadius: 3,
@@ -600,9 +600,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Pozo circular de piedra con su estructura de madera para la roldana. Antes del agua potable, proveía a la casa de agua para beber, cocinar y regar la huerta.',
         image: `${IMG}/07-jardin-pozo.webp`,
-        imagePosition: '62% 70%',
+        imagePosition: '56% 60%',
         icon: 'well',
-        at: { u: 0.62, v: 0.72 },
+        at: { u: 0.56, v: 0.6 },
       },
       {
         id: 'higuera',
@@ -611,9 +611,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'La higuera es infaltable en las casas del valle chapaco. Sus frutos se comían frescos o se convertían en dulces y arropes caseros.',
         image: `${IMG}/07-jardin-pozo.webp`,
-        imagePosition: '50% 30%',
+        imagePosition: '50% 35%',
         icon: 'tree',
-        at: { u: 0.5, v: 0.3 },
+        at: { u: 0.5, v: 0.35 },
       },
       {
         id: 'siluetas-chapacas',
@@ -622,9 +622,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Las siluetas pintadas representan al chapaco con sombrero y poncho y a la chapaca con su pollera, bailando la cueca tarijeña: un homenaje a la música, la copla y la alegría del valle.',
         image: `${IMG}/07-jardin-pozo.webp`,
-        imagePosition: '15% 60%',
+        imagePosition: '34% 55%',
         icon: 'info',
-        at: { u: 0.2, v: 0.6 },
+        at: { u: 0.34, v: 0.55 },
       },
     ],
     guide: {

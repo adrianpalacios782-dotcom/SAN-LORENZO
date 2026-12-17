@@ -32,5 +32,5 @@
 ## Styling & assets
 - Tailwind v4 with no `tailwind.config.js`: design tokens are `@theme` variables in `src/index.css` (e.g. `--color-vino-700`), alongside hand-written `.glass` and animation classes. Add colors and fonts there.
 - Assets are absolute web paths under `public/` (`/images/moto-mendez/`, `/models/moto-mendez/`, `/audio/moto-mendez/`). `vite.config.ts` sets `assetsInclude` for `spz/ply/glb` and `chunkSizeWarningLimit: 1500`, which hides large-bundle warnings. Favicon is `public/favicon.png` (64×64). Google Fonts load non-blocking (`media="print"` + `onload`).
-- `public/images/moto-mendez/` holds the room and gallery photos as WebP (~1.2 MB total) and is used directly as WebGL textures. Keep new photos as compressed WebP; `OPTIMIZACIONES.md` holds the prioritized perf backlog. `vercel.json` sets cache headers for the Vercel prototype deployment.
+- `public/images/moto-mendez/` holds the room and gallery photos as WebP (~1.4 MB total) and is used directly as WebGL textures. Keep new photos as compressed WebP; `OPTIMIZACIONES.md` holds the prioritized perf backlog. `vercel.json` sets cache headers for the Vercel prototype deployment.
 - `.env*` is gitignored except `.env.example`; any `VITE_` variable is bundled publicly.
