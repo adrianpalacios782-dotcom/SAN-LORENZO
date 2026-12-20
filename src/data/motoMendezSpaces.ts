@@ -1,3 +1,4 @@
+
 /**
  * Casa del Moto Méndez · San Lorenzo, Tarija (Bolivia)
  * Ecosistema turístico «Huella Chapaca» — «San Lorenzo te conquista»
@@ -64,6 +65,7 @@ export interface NavHotspot {
 
 export interface GuideCue {
   text: string
+  textEn?: string
   /** Segundo de inicio opcional (sincronía exacta con el .mp3). */
   start?: number
 }
@@ -84,7 +86,7 @@ export interface PanoramaConfig {
   hfov: number
   /** Proporción inferior de la foto que se proyecta sobre el suelo (efecto de profundidad). */
   floorRatio: number
-  /** Proporción superior que se curva como techo/cielo. */
+  /** Proporción superior de la foto que se curva como techo/cielo. */
   ceilingRatio: number
   /** Radio del entorno (metros). */
   radius: number
@@ -213,13 +215,28 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     ],
     guide: {
       title: 'Bienvenidos a la casa del Moto Méndez',
-      audio: '',
+      audio: '/audio/bienvenida-san-lorenzo.mp3',
       cues: [
-        { text: 'Bienvenidos a San Lorenzo, en el corazón del valle de Tarija. San Lorenzo te conquista.' },
-        { text: 'Frente a nosotros se levanta la casona donde vivió José Eustaquio Méndez, conocido por todos como el Moto Méndez.' },
-        { text: 'Sus muros de adobe encalado, el zócalo de piedra y el techo de teja conservan la arquitectura colonial de los valles chapacos.' },
-        { text: 'Observen el balcón esquinero de madera oscura: es el símbolo de esta casa y de todo el pueblo.' },
-        { text: 'Sobre la puerta, una placa la recuerda como Casa de los Libertadores de América. Crucemos juntos el zaguán.' },
+        {
+          text: 'Bienvenidos a San Lorenzo, en el corazón del valle de Tarija. San Lorenzo te conquista.',
+          textEn: 'Welcome to San Lorenzo, in the heart of the Tarija Valley. San Lorenzo will captivate you.',
+        },
+        {
+          text: 'Frente a nosotros se levanta la casona donde vivió José Eustaquio Méndez, conocido por todos como el Moto Méndez.',
+          textEn: 'Before us stands the historic house where José Eustaquio Méndez lived, known to everyone as Moto Méndez.',
+        },
+        {
+          text: 'Sus muros de adobe encalado, el zócalo de piedra y el techo de teja conservan la arquitectura colonial de los valles chapacos.',
+          textEn: 'Its whitewashed adobe walls, stone base, and tiled roof preserve the colonial architecture of the Chapaco valleys.',
+        },
+        {
+          text: 'Observen el balcón esquinero de madera oscura: es el símbolo de esta casa y de todo el pueblo.',
+          textEn: 'Notice the dark wooden corner balcony: it is a symbol of this house and the entire town.',
+        },
+        {
+          text: 'Sobre la puerta, una placa la recuerda como Casa de los Libertadores de América. Crucemos juntos el zaguán.',
+          textEn: 'Above the door, a plaque commemorates it as the House of the Liberators of America. Let us walk through the entrance hall together.',
+        },
       ],
     },
     past: {
@@ -284,13 +301,28 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     ],
     guide: {
       title: 'El zaguán de los libertadores',
-      audio: '',
+      audio: '/audio/Zaguán-de-los-libertadores.mp3',
       cues: [
-        { text: 'Entramos al zaguán, el espacio que unía la calle con la vida íntima de la casa.' },
-        { text: 'Bajo nuestros pies, el ladrillo pastelero, cocido en los hornos del propio valle.' },
-        { text: 'Al frente nos mira Eustaquio Méndez. Una herida de batalla le dejó la mano mutilada, moto en el habla chapaca, y de allí su apodo.' },
-        { text: 'El cartel recuerda la Batalla de La Tablada, el quince de abril de mil ochocientos diecisiete, cuando Tarija se liberó del dominio realista.' },
-        { text: 'A la izquierda nos espera la galería principal, donde se guardan sus reliquias.' },
+        {
+          text: 'Entramos al zaguán, el espacio que unía la calle con la vida íntima de la casa.',
+          textEn: 'We enter the entrance hall, the space that connected the street with the private life of the house.',
+        },
+        {
+          text: 'Bajo nuestros pies, el ladrillo pastelero, cocido en los hornos del propio valle.',
+          textEn: 'Beneath our feet is traditional baked brick, fired in the ovens of the valley itself.',
+        },
+        {
+          text: 'Al frente nos mira Eustaquio Méndez. Una herida de batalla le dejó la mano mutilada, moto en el habla chapaca, y de allí su apodo.',
+          textEn: 'Before us is Eustaquio Méndez. A battle wound left one of his hands mutilated. In local Chapaco speech, “moto” means mutilated, which is where his nickname comes from.',
+        },
+        {
+          text: 'El cartel recuerda la Batalla de La Tablada, el quince de abril de mil ochocientos diecisiete, cuando Tarija se liberó del dominio realista.',
+          textEn: 'The sign commemorates the Battle of La Tablada, on April fifteenth, eighteen seventeen, when Tarija was freed from royalist rule.',
+        },
+        {
+          text: 'A la izquierda nos espera la galería principal, donde se guardan sus reliquias.',
+          textEn: 'The main gallery awaits us on the left, where his historical relics are preserved.',
+        },
       ],
     },
     past: {
@@ -369,13 +401,28 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     ],
     guide: {
       title: 'La sala de armas',
-      audio: '',
+      audio: '/audio/La-sala-de-armas.mp3',
       cues: [
-        { text: 'Esta es la galería principal, el corazón del museo.' },
-        { text: 'Levanten la mirada: vigas de madera y cañahueca sostienen el techo a dos aguas, como en tiempos de la colonia.' },
-        { text: 'En la vitrina central se conservan armas de la independencia. La tradición cuenta que uno de estos sables fue un obsequio del general Manuel Belgrano al Moto Méndez.' },
-        { text: 'Al fondo, el óleo de la carga montonera recuerda a los gauchos chapacos que defendieron el valle, lanza en mano.' },
-        { text: 'Desde aquí pueden pasar al dormitorio, subir al balcón o salir al patio central.' },
+        {
+          text: 'Esta es la galería principal, el corazón del museo.',
+          textEn: 'This is the main gallery, the heart of the museum.',
+        },
+        {
+          text: 'Levanten la mirada: vigas de madera y cañahueca sostienen el techo a dos aguas, como en tiempos de la colonia.',
+          textEn: 'Look up: wooden beams and cañahueca reeds support the pitched roof, just as they did in colonial times.',
+        },
+        {
+          text: 'En la vitrina central se conservan armas de la independencia. La tradición cuenta que uno de estos sables fue un obsequio del general Manuel Belgrano al Moto Méndez.',
+          textEn: 'Weapons from the independence period are preserved in the central display case. According to local tradition, one of these sabers was a gift from General Manuel Belgrano to Moto Méndez.',
+        },
+        {
+          text: 'Al fondo, el óleo de la carga montonera recuerda a los gauchos chapacos que defendieron el valle, lanza en mano.',
+          textEn: 'At the back, the oil painting of the mounted charge recalls the Chapaco gauchos who defended the valley with lances in hand.',
+        },
+        {
+          text: 'Desde aquí pueden pasar al dormitorio, subir al balcón o salir al patio central.',
+          textEn: 'From here, you can visit the bedroom, go up to the balcony, or step out into the central courtyard.',
+        },
       ],
     },
     past: {
@@ -440,13 +487,28 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     ],
     guide: {
       title: 'El descanso del caudillo',
-      audio: '',
+      audio: '/audio/El-descanso-del-caudillo.mp3',
       cues: [
-        { text: 'Entramos en la habitación más íntima de la casa.' },
-        { text: 'A la izquierda, la cama rústica de cuatro postes que perteneció a Eustaquio Méndez.' },
-        { text: 'Su sencillez habla de un hombre del campo, que tras la guerra volvió a su tierra y a su gente.' },
-        { text: 'A la derecha, la cama tallada atribuida al compatriota Avilés, con sus balaustres torneados.' },
-        { text: 'Aquí, en San Lorenzo, el Moto Méndez vivió sus últimos años hasta su muerte en mil ochocientos cuarenta y uno.' },
+        {
+          text: 'Entramos en la habitación más íntima de la casa.',
+          textEn: 'We enter the most private room in the house.',
+        },
+        {
+          text: 'A la izquierda, la cama rústica de cuatro postes que perteneció a Eustaquio Méndez.',
+          textEn: 'On the left is the rustic four-poster bed that belonged to Eustaquio Méndez.',
+        },
+        {
+          text: 'Su sencillez habla de un hombre del campo, que tras la guerra volvió a su tierra y a su gente.',
+          textEn: 'Its simplicity tells the story of a country man who returned to his homeland and his people after the war.',
+        },
+        {
+          text: 'A la derecha, la cama tallada atribuida al compatriota Avilés, con sus balaustres torneados.',
+          textEn: 'On the right is the carved bed attributed to Compatriota Avilés, with its turned wooden balusters.',
+        },
+        {
+          text: 'Aquí, en San Lorenzo, el Moto Méndez vivió sus últimos años hasta su muerte en mil ochocientos cuarenta y uno.',
+          textEn: 'Here in San Lorenzo, Moto Méndez spent his final years until his death in eighteen forty-one.',
+        },
       ],
     },
     past: {
@@ -512,13 +574,28 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     ],
     guide: {
       title: 'El mirador del pueblo',
-      audio: '',
+      audio: '/audio/El-mirador-del-pueblo.mp3',
       cues: [
-        { text: 'Hemos subido al balcón, el mirador de la casa.' },
-        { text: 'Sientan los tablones bajo los pies y la balaustrada torneada que enmarca la vista.' },
-        { text: 'Desde aquí se dominan las calles coloniales de San Lorenzo y sus tejados de teja.' },
-        { text: 'Al fondo, los cerros del valle: el territorio que los montoneros conocían palmo a palmo.' },
-        { text: 'Bajemos ahora para descubrir el patio central de la casa.' },
+        {
+          text: 'Hemos subido al balcón, el mirador de la casa.',
+          textEn: 'We have reached the balcony, the lookout point of the house.',
+        },
+        {
+          text: 'Sientan los tablones bajo los pies y la balaustrada torneada que enmarca la vista.',
+          textEn: 'Notice the wooden floorboards beneath your feet and the turned balustrade framing the view.',
+        },
+        {
+          text: 'Desde aquí se dominan las calles coloniales de San Lorenzo y sus tejados de teja.',
+          textEn: 'From here, you can see the colonial streets of San Lorenzo and their traditional tiled rooftops.',
+        },
+        {
+          text: 'Al fondo, los cerros del valle: el territorio que los montoneros conocían palmo a palmo.',
+          textEn: 'In the distance are the hills of the valley, a landscape the mounted guerrilla fighters knew intimately.',
+        },
+        {
+          text: 'Bajemos ahora para descubrir el patio central de la casa.',
+          textEn: 'Let us go downstairs now to discover the central courtyard of the house.',
+        },
       ],
     },
     past: {
@@ -584,13 +661,28 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     ],
     guide: {
       title: 'El patio de la memoria',
-      audio: '',
+      audio: '/audio/El-patio-de-la-memoria.mp3',
       cues: [
-        { text: 'Salimos al patio central, empedrado con piedra de río.' },
-        { text: 'El árbol centenario da sombra a todo el conjunto, como lo ha hecho durante generaciones.' },
-        { text: 'A la izquierda, el horno de barro revestido en teja, donde se hornean el pan y los rosquetes chapacos.' },
-        { text: 'En el corredor, el gran mural tallado narra la vida del Moto: la carga montonera, el cautiverio y su muerte en esta casa.' },
-        { text: 'Sigamos hacia el jardín posterior, donde nos espera el antiguo pozo.' },
+        {
+          text: 'Salimos al patio central, empedrado con piedra de río.',
+          textEn: 'We step into the central courtyard, paved with river stones.',
+        },
+        {
+          text: 'El árbol centenario da sombra a todo el conjunto, como lo ha hecho durante generaciones.',
+          textEn: 'The centuries-old tree casts its shade over the entire courtyard, as it has for generations.',
+        },
+        {
+          text: 'A la izquierda, el horno de barro revestido en teja, donde se hornean el pan y los rosquetes chapacos.',
+          textEn: 'On the left is the clay oven covered with roof tiles, where traditional Chapaco bread and rosquetes are baked.',
+        },
+        {
+          text: 'En el corredor, el gran mural tallado narra la vida del Moto: la carga montonera, el cautiverio y su muerte en esta casa.',
+          textEn: 'In the corridor, the large carved mural tells the story of Moto Méndez: the mounted guerrilla charge, his captivity, and his death in this house.',
+        },
+        {
+          text: 'Sigamos hacia el jardín posterior, donde nos espera el antiguo pozo.',
+          textEn: 'Let us continue to the back garden, where the old well awaits us.',
+        },
       ],
     },
     past: {
@@ -655,13 +747,28 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     ],
     guide: {
       title: 'El jardín chapaco',
-      audio: '',
+      audio: '/audio/El-jardín-chapaco.mp3',
       cues: [
-        { text: 'Llegamos al jardín posterior, un rincón verde y sereno.' },
-        { text: 'La higuera y el pozo de piedra recuerdan la vida cotidiana de una casa de campo del valle.' },
-        { text: 'Las siluetas pintadas rinden homenaje al chapaco y la chapaca, a la cueca y a la copla tarijeña.' },
-        { text: 'Así termina nuestro recorrido por la casa del Moto Méndez, héroe de la independencia y orgullo de Tarija.' },
-        { text: 'Gracias por acompañarnos. Recuerden: San Lorenzo te conquista.' },
+        {
+          text: 'Llegamos al jardín posterior, un rincón verde y sereno.',
+          textEn: 'We have arrived at the back garden, a peaceful green corner.',
+        },
+        {
+          text: 'La higuera y el pozo de piedra recuerdan la vida cotidiana de una casa de campo del valle.',
+          textEn: 'The fig tree and stone well recall everyday life in a country house in the valley.',
+        },
+        {
+          text: 'Las siluetas pintadas rinden homenaje al chapaco y la chapaca, a la cueca y a la copla tarijeña.',
+          textEn: 'The painted silhouettes pay tribute to Chapaco men and women, as well as to Tarija’s cueca dance and traditional folk songs.',
+        },
+        {
+          text: 'Así termina nuestro recorrido por la casa del Moto Méndez, héroe de la independencia y orgullo de Tarija.',
+          textEn: 'This brings our tour of Moto Méndez’s house to an end, honoring a hero of independence and a source of pride for Tarija.',
+        },
+        {
+          text: 'Gracias por acompañarnos. Recuerden: San Lorenzo te conquista.',
+          textEn: 'Thank you for joining us. Remember: San Lorenzo will captivate you.',
+        },
       ],
     },
     past: {

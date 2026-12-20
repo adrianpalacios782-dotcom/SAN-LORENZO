@@ -21,7 +21,8 @@ import {
 import type { MotoMendezEngine as Engine, RenderMode } from './moto-mendez/engine'
 import { Icon } from './moto-mendez/icons'
 import { formatTime, unlockNarration, useGuideNarration } from './moto-mendez/useGuideNarration'
-
+// Mio
+import GuideChat from './GuideChat'
 interface GuidePlayerHandle {
   play: () => void
 }
@@ -155,6 +156,7 @@ export default function MotoMendezVR() {
   const enter = () => {
     unlockNarration()
     setStarted(true)
+    engineRef.current?.playGuideGreeting()
     guideRef.current?.play()
   }
 
@@ -304,13 +306,28 @@ export default function MotoMendezVR() {
             <TimeTravelToggle past={past} onToggle={togglePast} />
           </div>
         )}
-        <GuidePlayer ref={guideRef} title={space.guide.title} guide={space.guide} started={started} visible={controlsVisible} />
+        <GuidePlayer
+          ref={guideRef}
+          title={space.guide.title}
+          guide={space.guide}
+          started={started}
+          visible={controlsVisible}
+          onNarrationState={(playing) => engineRef.current?.setGuideNarrating(playing)}
+        />
         {controlsVisible && (
           <p className="text-center text-[10px] tracking-[0.18em] text-crema-100/45 uppercase">
             «San Lorenzo te conquista» · Huella Chapaca
           </p>
         )}
       </div>
+      {/* Mio */}
+      {/* Chat de la guía virtual */}
+      {started && (
+          <GuideChat
+            spaceId={spaceId}
+            spaceName={space.name}
+          />
+      )}
 
       {/* Modo gafas: salir */}
       {immersive === 'cardboard' && (
@@ -499,13 +516,25 @@ function TimeTravelToggle({ past, onToggle }: { past: boolean; onToggle: () => v
 
 const GuidePlayer = forwardRef<
   GuidePlayerHandle,
-  { title: string; guide: MotoMendezSpace['guide']; started: boolean; visible: boolean }
->(function GuidePlayer({ title, guide, started, visible }, ref) {
+  {
+    title: string
+    guide: MotoMendezSpace['guide']
+    started: boolean
+    visible: boolean
+    onNarrationState: (playing: boolean) => void
+  }
+>(function GuidePlayer({ title, guide, started, visible, onNarrationState }, ref) {
   const [collapsed, setCollapsed] = useState(false)
   const [cc, setCc] = useState(true)
+  //Mio
+  const [subtitleLang, setSubtitleLang] = useState<'es' | 'en'>('es')
   const barRef = useRef<HTMLDivElement>(null)
   const n = useGuideNarration(guide, { autoplay: started })
   const unavailable = n.source === 'none'
+
+  useEffect(() => {
+    onNarrationState(n.playing)
+  }, [n.playing, onNarrationState])
 
   useImperativeHandle(ref, () => ({ play: n.play }), [n.play])
 
@@ -581,14 +610,53 @@ const GuidePlayer = forwardRef<
           </div>
         </div>
         <div className="flex shrink-0 items-center">
-          <SmallButton label={n.muted ? 'Activar sonido' : 'Silenciar'} icon={n.muted ? 'mute' : 'volume'} onClick={() => n.setMuted(!n.muted)} />
-          <SmallButton label="Subtítulos" icon="cc" active={cc} onClick={() => setCc(!cc)} />
-          <SmallButton label="Minimizar guía" icon="chevron-down" onClick={() => setCollapsed(true)} />
+          <SmallButton
+            label={n.muted ? 'Activar sonido' : 'Silenciar'}
+            icon={n.muted ? 'mute' : 'volume'}
+            onClick={() => n.setMuted(!n.muted)}
+          />
+
+          <SmallButton
+            label="Subtítulos"
+            icon="cc"
+            active={cc}
+            onClick={() => setCc(!cc)}
+          />
+
+          {cc && (
+            <button
+              type="button"
+              onClick={() =>
+                setSubtitleLang((lang) => (lang === 'es' ? 'en' : 'es'))
+              }
+              className="rounded-lg px-1.5 py-1 text-[10px] font-bold text-oro-300"
+              title="Cambiar idioma de subtítulos"
+              aria-label="Cambiar idioma de subtítulos"
+            >
+              {subtitleLang.toUpperCase()}
+            </button>
+          )}
+
+          <SmallButton
+            label="Minimizar guía"
+            icon="chevron-down"
+            onClick={() => setCollapsed(true)}
+          />
         </div>
       </div>
       {cc && (
-        <p key={n.cueText} className="mm-fade-in mt-2 line-clamp-3 min-h-[2.5em] px-1 text-[13px] leading-snug text-crema-50/95" aria-live="polite">
-          {unavailable ? 'La narración por voz no está disponible en este navegador.' : `«${n.cueText}»`}
+        <p
+          key={`${subtitleLang}-${n.cueText}`}
+          className="mm-fade-in mt-2 line-clamp-3 min-h-[2.5em] px-1 text-[13px] leading-snug text-crema-50/95"
+          aria-live="polite"
+        >
+          {unavailable
+            ? 'La narración por voz no está disponible en este navegador.'
+            : `«${
+                subtitleLang === 'en'
+                  ? guide.cues[n.cueIndex]?.textEn || n.cueText
+                  : n.cueText
+              }»`}
         </p>
       )}
       {n.source === 'tts' && import.meta.env.DEV && (

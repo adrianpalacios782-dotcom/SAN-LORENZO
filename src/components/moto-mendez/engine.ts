@@ -394,6 +394,15 @@ export class MotoMendezEngine {
   private raycaster = new THREE.Raycaster()
 
   private spaceGroup: THREE.Group | null = null
+  private guideGroup: THREE.Group | null = null
+  private guideLoadPromise: Promise<void> | null = null
+  private guideMixer: THREE.AnimationMixer | null = null
+  private guideActions = new Map<string, THREE.AnimationAction>()
+  private guideIdleAction: THREE.AnimationAction | null = null
+  private guideTalkAction: THREE.AnimationAction | null = null
+  private guideWaveAction: THREE.AnimationAction | null = null
+  private guideIsTalking = false
+  private guideGreetingPending = false
   private markers = new THREE.Group()
   private dust: THREE.Points
   private reticle: THREE.Group
@@ -662,6 +671,8 @@ export class MotoMendezEngine {
 
     this.walkRadius = space.walkRadius ?? 2
     this.resetView(space)
+    // MIO
+    void this.ensureGuide()
     this.buildHotspots(space)
     this.setMode('panorama')
 
@@ -947,6 +958,165 @@ export class MotoMendezEngine {
       }
     }
   }
+    /** Carga la guía 3D una sola vez y la conserva al cambiar de sala. */
+  private async ensureGuide() {
+    if (this.disposed) return
+
+    if (this.guideGroup) {
+      this.positionGuide()
+      return
+    }
+
+    if (this.guideLoadPromise) {
+      await this.guideLoadPromise
+      this.positionGuide()
+      return
+    }
+
+    this.guideLoadPromise = (async () => {
+      const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
+      const gltf = await new GLTFLoader().loadAsync('/models/guia_huella_chapaca.glb')
+
+      if (this.disposed) {
+        disposeObject(gltf.scene)
+        return
+      }
+
+      const model = gltf.scene
+      model.name = 'female-tour-guide'
+
+      const bounds = new THREE.Box3().setFromObject(model)
+      const size = bounds.getSize(new THREE.Vector3())
+
+      if (size.y > 0) {
+        model.scale.multiplyScalar(1.65 / size.y)
+      }
+
+      model.updateMatrixWorld(true)
+
+      const adjustedBounds = new THREE.Box3().setFromObject(model)
+      model.position.y -= adjustedBounds.min.y
+
+      const group = new THREE.Group()
+      group.name = 'huella-chapaca-guide'
+      group.add(model)
+
+      this.scene.add(group)
+      this.guideGroup = group
+
+      if (gltf.animations.length > 0) {
+        this.guideMixer = new THREE.AnimationMixer(model)
+        for (const clip of gltf.animations) {
+          const key = clip.name.trim().toLowerCase()
+          this.guideActions.set(key, this.guideMixer.clipAction(clip))
+        }
+        const findAction = (...names: string[]) => {
+          for (const name of names) {
+            const exact = this.guideActions.get(name)
+            if (exact) return exact
+            const partial = [...this.guideActions.entries()].find(([key]) => key.includes(name))?.[1]
+            if (partial) return partial
+          }
+          return null
+        }
+        this.guideIdleAction = findAction('idle', 'stand', 'breath')
+        this.guideTalkAction = findAction('talk', 'talking', 'speak', 'speaking')
+        this.guideWaveAction = findAction('wave', 'greet', 'hello')
+
+        // Idle es el estado base: nunca iniciar automáticamente la primera animación del GLB.
+        if (this.guideIdleAction) {
+          this.guideIdleAction.reset().setLoop(THREE.LoopRepeat, Infinity).fadeIn(0.2).play()
+        } else {
+          const fallback = gltf.animations.find((clip) => /idle|stand|breath/i.test(clip.name))
+          if (fallback) this.guideMixer.clipAction(fallback).play()
+        }
+
+        this.guideMixer.addEventListener('finished', (event) => {
+          if (event.action === this.guideWaveAction && !this.guideIsTalking && this.guideIdleAction) {
+            this.guideIdleAction.reset().fadeIn(0.2).play()
+          }
+        })
+        if (this.guideGreetingPending) this.playGuideGreeting()
+        if (this.guideIsTalking) this.setGuideNarrating(true)
+      }
+
+      this.positionGuide()
+      this.invalidate()
+    })().catch((error) => {
+      console.error('[Huella Chapaca] No se pudo cargar la guía 3D:', error)
+    }).finally(() => {
+      this.guideLoadPromise = null
+    })
+
+    await this.guideLoadPromise
+  }
+  /** Cambia entre Idle y Talk según el estado real de la narración. */
+  setGuideNarrating(playing: boolean) {
+    this.guideIsTalking = playing
+    if (!this.guideMixer) return
+
+    if (playing && this.guideTalkAction) {
+      this.guideWaveAction?.fadeOut(0.15)
+      this.guideIdleAction?.fadeOut(0.15)
+      this.guideTalkAction.reset().setLoop(THREE.LoopRepeat, Infinity).fadeIn(0.15).play()
+    } else {
+      this.guideTalkAction?.fadeOut(0.2)
+      if (this.guideIdleAction) {
+        this.guideIdleAction.reset().setLoop(THREE.LoopRepeat, Infinity).fadeIn(0.2).play()
+      }
+    }
+    this.invalidate()
+  }
+
+  /** Saluda una vez al iniciar la visita y luego vuelve a Idle. */
+  playGuideGreeting() {
+    if (!this.guideMixer) {
+      this.guideGreetingPending = true
+      return
+    }
+    this.guideGreetingPending = false
+    if (this.guideIsTalking || !this.guideWaveAction) return
+    this.guideIdleAction?.fadeOut(0.15)
+    this.guideWaveAction.reset().setLoop(THREE.LoopOnce, 1)
+    this.guideWaveAction.clampWhenFinished = true
+    this.guideWaveAction.fadeIn(0.15).play()
+    this.invalidate()
+  }
+
+  // MIO
+  // Coloca la guía a la izquierda y orienta su rostro hacia el visitante.
+  private positionGuide() {
+    if (!this.guideGroup) return
+
+    const distance = 2.8
+    const sideOffset = 1.7
+
+    // Posición delante del visitante
+    const frontX = -Math.sin(this.yaw) * distance
+    const frontZ = -Math.cos(this.yaw) * distance
+
+    // Desplazamiento hacia la izquierda de la pantalla
+    const sideX = -Math.cos(this.yaw) * sideOffset
+    const sideZ = Math.sin(this.yaw) * sideOffset
+
+    this.guideGroup.position.set(
+      this.rig.position.x + frontX + sideX,
+      -1.6,
+      this.rig.position.z + frontZ + sideZ,
+    )
+
+    // Calcular la dirección exacta hacia el visitante
+    const dx = this.rig.position.x - this.guideGroup.position.x
+    const dz = this.rig.position.z - this.guideGroup.position.z
+
+    this.guideGroup.rotation.y = Math.atan2(dx, dz)
+
+    // Tamaño de la guía
+    this.guideGroup.scale.setScalar(0.9)
+
+    this.invalidate()
+  }
+
 
   private resetView(space: MotoMendezSpace) {
     this.yaw = -(space.panorama.initialYaw ?? 0) * DEG
@@ -1560,7 +1730,8 @@ export class MotoMendezEngine {
       this.keys.size > 0
     const pastAnimating = Math.abs(this.pastTarget - this.pastValue) > 0.001
     // En inmersivo (gafas/XR) se mantiene render continuo por el gaze y el estéreo.
-    const active = xr || this.immersive !== 'none' || this.dirty || moving || pastAnimating
+    const guideAnimating = this.guideMixer !== null
+    const active = xr || this.immersive !== 'none' || this.dirty || moving || pastAnimating || guideAnimating
     if (!active && !this.wasActive) return
     const settling = !active
     if (settling) {
@@ -1636,7 +1807,15 @@ export class MotoMendezEngine {
         this.rig.position.x *= this.walkRadius / r
         this.rig.position.z *= this.walkRadius / r
       }
+      // Actualizar posición y animación de la guía virtual
+      if (this.guideGroup) {
+        this.positionGuide()
+      }
+
     }
+
+    // Las animaciones deben avanzar incluso cuando el visitante permanece quieto.
+    if (this.guideMixer && dt > 0) this.guideMixer.update(dt)
 
     // Transición presente ↔ 1820
     this.pastValue += (this.pastTarget - this.pastValue) * Math.min(1, dt * 3.2)
@@ -1734,6 +1913,23 @@ export class MotoMendezEngine {
     window.removeEventListener('deviceorientation', this.onDeviceOrientation)
     void this.renderer.xr.getSession()?.end()
     this.clearSpace()
+
+    // Liberar recursos de la guía virtual 3D
+    if (this.guideGroup) {
+      this.scene.remove(this.guideGroup)
+      disposeObject(this.guideGroup)
+      this.guideGroup = null
+    }
+
+    if (this.guideMixer) {
+      this.guideMixer.stopAllAction()
+      this.guideMixer = null
+    }
+    this.guideActions.clear()
+    this.guideIdleAction = null
+    this.guideTalkAction = null
+    this.guideWaveAction = null
+
     this.closeInfoPanel()
     this.backdropCache.forEach((t) => t.dispose())
     this.textureCache.forEach((p) => void p.then((t) => this.releaseTexture(t)).catch(() => undefined))
