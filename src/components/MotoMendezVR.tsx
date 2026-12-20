@@ -252,9 +252,11 @@ export default function MotoMendezVR() {
               <span className="glass flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-semibold tracking-[0.14em] text-oro-300 uppercase">
                 <Icon name={renderMode === 'panorama' ? 'photo' : 'cube'} size={12} />
                 {renderMode === 'panorama'
-                  ? space.panorama.equirectangular
+                  ? space.panorama.equirectangular || (space.panorama.cylindrical && space.panorama.hfov >= 359)
                     ? 'Panorámica 360°'
-                    : 'Foto real inmersiva 3D'
+                    : space.panorama.cylindrical
+                      ? 'Panorámica real'
+                      : 'Foto real inmersiva 3D'
                   : renderMode === 'splat'
                     ? '3D Gaussian Splat'
                     : 'Modelo 3D'}

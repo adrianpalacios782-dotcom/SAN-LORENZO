@@ -78,7 +78,9 @@ export interface ModelTransform {
 export interface PanoramaConfig {
   /** Si es true, la imagen es una panorámica equirectangular 360° completa (2:1). */
   equirectangular?: boolean
-  /** Campo de visión horizontal que cubre la foto en el entorno de respaldo (grados). */
+  /** Si es true, la imagen es una panorámica cilíndrica horizontal (hasta 360° si hfov >= 360). */
+  cylindrical?: boolean
+  /** Campo de visión horizontal que cubre la foto (grados). */
   hfov: number
   /** Proporción inferior de la foto que se proyecta sobre el suelo (efecto de profundidad). */
   floorRatio: number
@@ -169,11 +171,11 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     imageMobile: `${IMG}/01-fachada-360-m.jpg`,
     thumbnail: `${IMG}/thumbs/01-fachada.jpg`,
     gallery: [`${IMG}/moto-mendez-referencia.webp`],
-    panorama: { equirectangular: true, hfov: 92, floorRatio: 0.2, ceilingRatio: 0.18, radius: 7, initialPitch: 4 },
+    panorama: { equirectangular: false, cylindrical: true, hfov: 175, floorRatio: 0, ceilingRatio: 0, radius: 20, initialYaw: 21, initialPitch: 0 },
     models: models('01-fachada'),
     modelTransform: SPLAT_DEFAULT,
-    walkRadius: 2.4,
-    nav: [{ target: 'zaguan-recepcion', label: 'Entrar al zaguán', u: 0.51, distance: 3.4 }],
+    walkRadius: 1.6,
+    nav: [{ target: 'zaguan-recepcion', label: 'Entrar al zaguán', u: 0.615, distance: 4.8 }],
     hotspots: [
       {
         id: 'balcon-esquinero',
@@ -182,9 +184,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'El balcón volado de madera oscura, con balaustres torneados y arcos de medio punto, domina la esquina de la casona. Era el lugar desde donde la familia observaba la vida de la calle y las procesiones del pueblo. Hoy es una de las imágenes más reconocibles de San Lorenzo.',
         image: `${IMG}/01-fachada.webp`,
-        imagePosition: '50% 40%',
+        imagePosition: '50% 25%',
         icon: 'eye',
-        at: { u: 0.51, v: 0.34 },
+        at: { u: 0.62, v: 0.25 },
       },
       {
         id: 'cartel-libertadores',
@@ -192,10 +194,10 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         date: 'Homenaje patrimonial',
         description:
           'La placa sobre el portón recuerda que esta casa perteneció a José Eustaquio Méndez, el «Moto» Méndez (San Lorenzo, 1784 – 1841), caudillo de las guerrillas de la independencia en el valle de Tarija.',
-        image: `${IMG}/02-zaguan.webp`,
-        imagePosition: '50% 8%',
+        image: `${IMG}/01-fachada.webp`,
+        imagePosition: '50% 45%',
         icon: 'info',
-        at: { u: 0.515, v: 0.52 },
+        at: { u: 0.618, v: 0.485 },
       },
       {
         id: 'zocalo-piedra',
@@ -204,9 +206,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Gruesos muros de adobe encalado se apoyan sobre un zócalo de piedra de río que los protege de la humedad. El techo de teja colonial sobre estructura de madera completa la arquitectura típica de los valles chapacos.',
         image: `${IMG}/moto-mendez-referencia.webp`,
-        imagePosition: '30% 75%',
+        imagePosition: '50% 65%',
         icon: 'info',
-        at: { u: 0.41, v: 0.72 },
+        at: { u: 0.78, v: 0.78 },
       },
     ],
     guide: {
@@ -237,13 +239,13 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     image: `${IMG}/02-zaguan-360.jpg`,
     imageMobile: `${IMG}/02-zaguan-360-m.jpg`,
     thumbnail: `${IMG}/thumbs/02-zaguan.jpg`,
-    panorama: { equirectangular: true, hfov: 84, floorRatio: 0.26, ceilingRatio: 0.12, radius: 5.5, initialPitch: 0 },
+    panorama: { equirectangular: false, hfov: 84, floorRatio: 0.16, ceilingRatio: 0.1, radius: 5.5, initialYaw: 0, initialPitch: 0 },
     models: models('02-zaguan'),
     modelTransform: SPLAT_DEFAULT,
     walkRadius: 1.8,
     nav: [
-      { target: 'galeria-reliquias', label: 'Galería principal', u: 0.415, distance: 3.2 },
-      { target: 'exterior-fachada', label: 'Volver a la fachada', u: 0.0, distance: 2.6 },
+      { target: 'galeria-reliquias', label: 'Galería principal', u: 0.82, distance: 3.2 },
+      { target: 'exterior-fachada', label: 'Volver a la fachada', u: 0.59, distance: 3.6 },
     ],
     hotspots: [
       {
@@ -252,10 +254,10 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         date: '1784 – 1841',
         description:
           'El retrato muestra al caudillo chapaco con su sombrero de ala ancha. Una herida de combate le dejó la mano mutilada; en el habla del valle, «moto» significa precisamente eso, y así nació el apodo con el que pasó a la historia.',
-        image: `${IMG}/02-zaguan.webp`,
-        imagePosition: '52% 40%',
+        image: `${IMG}/02b-retrato-mendez.webp`,
+        imagePosition: '50% 25%',
         icon: 'portrait',
-        at: { u: 0.53, v: 0.38 },
+        at: { u: 0.6, v: 0.52 },
       },
       {
         id: 'la-tablada',
@@ -264,9 +266,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'El cartel conmemorativo recuerda los 200 años de la Batalla de La Tablada, victoria patriota que liberó Tarija del dominio realista. Las fuerzas guerrilleras del valle, entre ellas los montoneros de Méndez, fueron decisivas en la jornada.',
         image: `${IMG}/02-zaguan.webp`,
-        imagePosition: '45% 68%',
+        imagePosition: '82% 45%',
         icon: 'medal',
-        at: { u: 0.51, v: 0.57 },
+        at: { u: 0.83, v: 0.46 },
       },
       {
         id: 'piso-pastelero',
@@ -275,9 +277,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'El zaguán conserva el piso de ladrillo pastelero cocido en hornos locales: piezas cuadradas y delgadas que mantienen fresco el interior en los veranos del valle.',
         image: `${IMG}/02-zaguan.webp`,
-        imagePosition: '40% 90%',
+        imagePosition: '60% 92%',
         icon: 'info',
-        at: { u: 0.43, v: 0.78 },
+        at: { u: 0.6, v: 0.9 },
       },
     ],
     guide: {
@@ -309,15 +311,15 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     imageMobile: `${IMG}/03-galeria-360-m.jpg`,
     thumbnail: `${IMG}/thumbs/03-galeria.jpg`,
     gallery: [`${IMG}/03b-galeria-techo.webp`, `${IMG}/03c-galeria-vitrinas.webp`],
-    panorama: { equirectangular: true, hfov: 88, floorRatio: 0.34, ceilingRatio: 0.16, radius: 6.5, initialPitch: 0 },
+    panorama: { equirectangular: false, cylindrical: true, hfov: 265, floorRatio: 0, ceilingRatio: 0, radius: 20, initialYaw: 32, initialPitch: 0 },
     models: models('03-galeria'),
     modelTransform: SPLAT_DEFAULT,
-    walkRadius: 2.6,
+    walkRadius: 1.6,
     nav: [
-      { target: 'patio-mural', label: 'Salir al patio', u: 0.495, distance: 4.2 },
-      { target: 'dormitorio-historico', label: 'Dormitorio histórico', u: 0.62, distance: 3.2 },
-      { target: 'balcon-mirador', label: 'Subir al balcón', u: 0.37, distance: 3.2 },
-      { target: 'zaguan-recepcion', label: 'Volver al zaguán', u: 0.0, distance: 2.6 },
+      { target: 'patio-mural', label: 'Salir al patio', u: 0.745, distance: 5.0 },
+      { target: 'dormitorio-historico', label: 'Dormitorio histórico', u: 0.085, distance: 4.8 },
+      { target: 'balcon-mirador', label: 'Subir al balcón', u: 0.04, distance: 4.8 },
+      { target: 'zaguan-recepcion', label: 'Volver al zaguán', u: 0.125, distance: 4.8 },
     ],
     hotspots: [
       {
@@ -327,9 +329,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Entre las armas de la vitrina central destaca el sable que, según la tradición tarijeña, el general Manuel Belgrano obsequió al Moto Méndez en reconocimiento a su valor. Lo acompañan lanzas, espuelas y armas blancas usadas por los montoneros del valle.',
         image: `${IMG}/03c-galeria-vitrinas.webp`,
-        imagePosition: '45% 70%',
+        imagePosition: '50% 50%',
         icon: 'sword',
-        at: { u: 0.5, v: 0.66 },
+        at: { u: 0.41, v: 0.84 },
       },
       {
         id: 'medallas',
@@ -338,9 +340,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Las vitrinas laterales guardan condecoraciones, documentos y objetos personales que narran la vida del caudillo y su lucha por la independencia y la identidad tarijeña.',
         image: `${IMG}/03-galeria.webp`,
-        imagePosition: '70% 55%',
+        imagePosition: '50% 50%',
         icon: 'medal',
-        at: { u: 0.59, v: 0.56 },
+        at: { u: 0.625, v: 0.73 },
       },
       {
         id: 'carga-montonera',
@@ -348,10 +350,10 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         date: 'Óleo conmemorativo',
         description:
           'El gran cuadro del fondo representa la carga de la caballería gaucha chapaca. Armados con lanzas y conocedores de cada quebrada, los montoneros hostigaron durante años a los ejércitos realistas.',
-        image: `${IMG}/03c-galeria-vitrinas.webp`,
-        imagePosition: '50% 5%',
+        image: `${IMG}/03d-galeria-carga.webp`,
+        imagePosition: '50% 50%',
         icon: 'mural',
-        at: { u: 0.495, v: 0.36 },
+        at: { u: 0.745, v: 0.18 },
       },
       {
         id: 'techo-canahueca',
@@ -360,9 +362,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'La cubierta a dos aguas combina vigas de madera rolliza con un entramado de cañahueca amarrada, sobre el que se asienta el barro y la teja. Los faroles hexagonales evocan la iluminación de época.',
         image: `${IMG}/03b-galeria-techo.webp`,
-        imagePosition: '50% 15%',
+        imagePosition: '50% 25%',
         icon: 'info',
-        at: { u: 0.5, v: 0.14 },
+        at: { u: 0.68, v: 0.07 },
       },
     ],
     guide: {
@@ -393,11 +395,14 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     image: `${IMG}/04-dormitorio-360.jpg`,
     imageMobile: `${IMG}/04-dormitorio-360-m.jpg`,
     thumbnail: `${IMG}/thumbs/04-dormitorio.jpg`,
-    panorama: { equirectangular: true, hfov: 110, floorRatio: 0.36, ceilingRatio: 0.08, radius: 5, initialPitch: -3 },
+    panorama: { equirectangular: false, cylindrical: true, hfov: 265, floorRatio: 0, ceilingRatio: 0, radius: 20, initialYaw: -32, initialPitch: 0 },
     models: models('04-dormitorio'),
     modelTransform: SPLAT_DEFAULT,
-    walkRadius: 1.6,
-    nav: [{ target: 'galeria-reliquias', label: 'Volver a la galería', u: 0.5, distance: 3.0 }],
+    walkRadius: 1.4,
+    nav: [
+      { target: 'galeria-reliquias', label: 'Volver a la galería', u: 0.04, distance: 4.8 },
+      { target: 'balcon-mirador', label: 'Salir al balcón', u: 0.695, distance: 4.8 },
+    ],
     hotspots: [
       {
         id: 'cama-moto',
@@ -406,9 +411,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Sencilla cama de cuatro postes y tablillas de madera, de factura rústica y local. Refleja la austeridad con la que vivió el caudillo, que pasó sus últimos años en San Lorenzo, donde falleció en 1841.',
         image: `${IMG}/04-dormitorio.webp`,
-        imagePosition: '25% 50%',
+        imagePosition: '45% 50%',
         icon: 'bed',
-        at: { u: 0.33, v: 0.58 },
+        at: { u: 0.14, v: 0.56 },
       },
       {
         id: 'cama-aviles',
@@ -416,10 +421,10 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         date: 'Siglo XIX',
         description:
           'Frente a la cama del Moto, una cama de cabecera tallada con motivos vegetales y balaustres torneados, atribuida por la museografía al compatriota Avilés. Su ornamentación contrasta con la sencillez del lecho del caudillo.',
-        image: `${IMG}/04-dormitorio.webp`,
-        imagePosition: '85% 60%',
+        image: `${IMG}/04b-cama-aviles.webp`,
+        imagePosition: '50% 50%',
         icon: 'bed',
-        at: { u: 0.66, v: 0.61 },
+        at: { u: 0.46, v: 0.5 },
       },
       {
         id: 'arco-puerta',
@@ -428,9 +433,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'El vano en arco de medio punto, excavado en el grueso muro de adobe, conserva una puerta maciza de madera tallada a mano.',
         image: `${IMG}/04-dormitorio.webp`,
-        imagePosition: '65% 30%',
+        imagePosition: '85% 45%',
         icon: 'info',
-        at: { u: 0.5, v: 0.44 },
+        at: { u: 0.28, v: 0.36 },
       },
     ],
     guide: {
@@ -461,13 +466,14 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     image: `${IMG}/05-balcon-360.jpg`,
     imageMobile: `${IMG}/05-balcon-360-m.jpg`,
     thumbnail: `${IMG}/thumbs/05-balcon.jpg`,
-    panorama: { equirectangular: true, hfov: 124, floorRatio: 0.3, ceilingRatio: 0.12, radius: 6, initialYaw: 0, initialPitch: -2 },
+    panorama: { equirectangular: false, hfov: 74, floorRatio: 0.2, ceilingRatio: 0.14, radius: 5.5, initialYaw: 0, initialPitch: 2 },
     models: models('05-balcon'),
     modelTransform: SPLAT_DEFAULT,
     walkRadius: 1.2,
     nav: [
-      { target: 'galeria-reliquias', label: 'Bajar a la galería', u: 0.04, distance: 2.4 },
-      { target: 'exterior-fachada', label: 'Ir a la calle', u: 0.52, distance: 2.6 },
+      { target: 'dormitorio-historico', label: 'Volver al dormitorio', u: 0.18, distance: 2.8 },
+      { target: 'galeria-reliquias', label: 'Bajar a la galería', u: 0.82, distance: 2.8 },
+      { target: 'exterior-fachada', label: 'Ir a la calle', u: 0.44, distance: 3.4 },
     ],
     hotspots: [
       {
@@ -477,9 +483,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Los balaustres de madera torneada y el piso de tablones son obra de carpinteros del valle. En fechas festivas, el balcón se adorna con guirnaldas de flores, como las que se ven en la fotografía.',
         image: `${IMG}/05-balcon.webp`,
-        imagePosition: '60% 70%',
+        imagePosition: '50% 75%',
         icon: 'info',
-        at: { u: 0.55, v: 0.68 },
+        at: { u: 0.42, v: 0.56 },
       },
       {
         id: 'vista-san-lorenzo',
@@ -488,9 +494,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Desde el mirador se aprecian los tejados de teja y las casas encaladas del casco antiguo de San Lorenzo, a pocos kilómetros de la ciudad de Tarija. El pueblo es famoso por la fiesta de San Lorenzo y sus danzantes chunchos.',
         image: `${IMG}/05-balcon.webp`,
-        imagePosition: '75% 30%',
+        imagePosition: '50% 45%',
         icon: 'eye',
-        at: { u: 0.54, v: 0.48 },
+        at: { u: 0.48, v: 0.35 },
       },
       {
         id: 'cerros-valle',
@@ -499,9 +505,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Al fondo asoman las serranías que rodean el valle central de Tarija: el territorio que los montoneros conocían palmo a palmo y que convirtieron en su mejor aliado.',
         image: `${IMG}/05-balcon.webp`,
-        imagePosition: '50% 20%',
+        imagePosition: '50% 25%',
         icon: 'tree',
-        at: { u: 0.38, v: 0.39 },
+        at: { u: 0.34, v: 0.28 },
       },
     ],
     guide: {
@@ -529,15 +535,17 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     level: 'Patio',
     summary:
       'Patio empedrado con árbol centenario, horno tradicional de barro revestido en teja y corredor con el gran mural tallado en madera.',
-    image: `${IMG}/06-patio.webp`,
+    image: `${IMG}/06-patio-360.jpg`,
+    imageMobile: `${IMG}/06-patio-360-m.jpg`,
+    thumbnail: `${IMG}/thumbs/06-patio.jpg`,
     gallery: [`${IMG}/06b-mural.webp`, `${IMG}/06c-horno.webp`],
-    panorama: { hfov: 96, floorRatio: 0.28, ceilingRatio: 0.2, radius: 8, initialPitch: 4 },
+    panorama: { equirectangular: false, cylindrical: true, hfov: 270, floorRatio: 0, ceilingRatio: 0, radius: 20, initialYaw: -32, initialPitch: 0 },
     models: models('06-patio'),
     modelTransform: SPLAT_DEFAULT,
-    walkRadius: 3,
+    walkRadius: 1.8,
     nav: [
-      { target: 'jardin-pozo', label: 'Jardín y pozo', u: 0.86, distance: 3.6 },
-      { target: 'galeria-reliquias', label: 'Volver a la galería', u: 0.08, distance: 2.6 },
+      { target: 'jardin-pozo', label: 'Jardín y pozo', u: 0.09, distance: 5.2 },
+      { target: 'galeria-reliquias', label: 'Volver a la galería', u: 0.935, distance: 5.0 },
     ],
     hotspots: [
       {
@@ -547,9 +555,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'Un molle de tronco retorcido da sombra al patio empedrado. Testigo silencioso de generaciones, es el punto de encuentro de la casa y uno de sus rincones más fotografiados.',
         image: `${IMG}/06-patio.webp`,
-        imagePosition: '40% 35%',
+        imagePosition: '50% 45%',
         icon: 'tree',
-        at: { u: 0.42, v: 0.32 },
+        at: { u: 0.35, v: 0.36 },
       },
       {
         id: 'horno-barro',
@@ -558,9 +566,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'El horno de barro, con su cúpula revestida de fragmentos de teja, es el alma de la cocina chapaca: en él se hornean el pan casero, los rosquetes y las empanadas blanqueadas de las fiestas del valle.',
         image: `${IMG}/06c-horno.webp`,
-        imagePosition: '40% 50%',
+        imagePosition: '50% 50%',
         icon: 'flame',
-        at: { u: 0.15, v: 0.64 },
+        at: { u: 0.215, v: 0.49 },
       },
       {
         id: 'mural-tallado',
@@ -571,7 +579,7 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         image: `${IMG}/06b-mural.webp`,
         imagePosition: '50% 50%',
         icon: 'mural',
-        at: { u: 0.66, v: 0.64 },
+        at: { u: 0.41, v: 0.52 },
       },
     ],
     guide: {
@@ -602,13 +610,13 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
     image: `${IMG}/07-jardin-pozo-360.jpg`,
     imageMobile: `${IMG}/07-jardin-pozo-360-m.jpg`,
     thumbnail: `${IMG}/thumbs/07-jardin-pozo.jpg`,
-    panorama: { equirectangular: true, hfov: 128, floorRatio: 0.26, ceilingRatio: 0.24, radius: 8, initialYaw: 0, initialPitch: 0 },
+    panorama: { equirectangular: false, cylindrical: true, hfov: 265, floorRatio: 0, ceilingRatio: 0, radius: 20, initialYaw: -26, initialPitch: 0 },
     models: models('07-jardin-pozo'),
     modelTransform: SPLAT_DEFAULT,
-    walkRadius: 3,
+    walkRadius: 1.8,
     nav: [
-      { target: 'patio-mural', label: 'Volver al patio', u: 0.72, distance: 3.4 },
-      { target: 'exterior-fachada', label: 'Salir a la calle', u: 0.1, distance: 3.2 },
+      { target: 'patio-mural', label: 'Volver al patio', u: 0.78, distance: 5.0 },
+      { target: 'exterior-fachada', label: 'Salir a la calle', u: 0.945, distance: 5.0 },
     ],
     hotspots: [
       {
@@ -617,10 +625,10 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         date: 'Época colonial',
         description:
           'Pozo circular de piedra con su estructura de madera para la roldana. Antes del agua potable, proveía a la casa de agua para beber, cocinar y regar la huerta.',
-        image: `${IMG}/07-jardin-pozo.webp`,
-        imagePosition: '62% 70%',
+        image: `${IMG}/07b-pozo.webp`,
+        imagePosition: '50% 50%',
         icon: 'well',
-        at: { u: 0.565, v: 0.59 },
+        at: { u: 0.355, v: 0.47 },
       },
       {
         id: 'higuera',
@@ -629,9 +637,9 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         description:
           'La higuera es infaltable en las casas del valle chapaco. Sus frutos se comían frescos o se convertían en dulces y arropes caseros.',
         image: `${IMG}/07-jardin-pozo.webp`,
-        imagePosition: '50% 30%',
+        imagePosition: '50% 35%',
         icon: 'tree',
-        at: { u: 0.49, v: 0.37 },
+        at: { u: 0.425, v: 0.18 },
       },
       {
         id: 'siluetas-chapacas',
@@ -639,10 +647,10 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
         date: 'Identidad tarijeña',
         description:
           'Las siluetas pintadas representan al chapaco con sombrero y poncho y a la chapaca con su pollera, bailando la cueca tarijeña: un homenaje a la música, la copla y la alegría del valle.',
-        image: `${IMG}/07-jardin-pozo.webp`,
-        imagePosition: '15% 60%',
+        image: `${IMG}/07c-silueta.webp`,
+        imagePosition: '50% 45%',
         icon: 'info',
-        at: { u: 0.31, v: 0.54 },
+        at: { u: 0.385, v: 0.62 },
       },
     ],
     guide: {

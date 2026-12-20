@@ -157,6 +157,67 @@ class PhotoSurface {
   }
 }
 
+/**
+ * Superficie cilíndrica fiel para panorámicas de barrido horizontal (parciales o 360° cerradas).
+ * Conserva las verticales arquitectónicas sin doblar suelo/techo ni mostrar bordes borrosos.
+ */
+class CylindricalSurface {
+  readonly hfov: number
+  readonly isLoop: boolean
+  readonly height: number
+  readonly halfVfov: number
+
+  constructor(
+    readonly cfg: PanoramaConfig,
+    aspect: number,
+    readonly radius = 20,
+  ) {
+    this.isLoop = cfg.hfov >= 359.5
+    this.hfov = (this.isLoop ? 360 : cfg.hfov) * DEG
+    this.height = (this.radius * this.hfov) / Math.max(0.25, aspect)
+    this.halfVfov = Math.atan((this.height * 0.5) / this.radius)
+  }
+
+  /** Punto 3D sobre la pared cilíndrica a partir de (u, v) normalizados (origen arriba-izquierda). */
+  point(u: number, vTop: number, inset = 0.95): THREE.Vector3 {
+    const theta = (u - 0.5) * this.hfov
+    const r = this.radius * inset
+    const y = (0.5 - vTop) * this.height * inset
+    return new THREE.Vector3(Math.sin(theta) * r, y, -Math.cos(theta) * r)
+  }
+
+  buildGeometry(segU = 96, segV = 8): THREE.BufferGeometry {
+    const positions: number[] = []
+    const uvs: number[] = []
+    const indices: number[] = []
+    for (let j = 0; j <= segV; j++) {
+      const t = j / segV
+      const y = (t - 0.5) * this.height
+      for (let i = 0; i <= segU; i++) {
+        const u = i / segU
+        const theta = (u - 0.5) * this.hfov
+        positions.push(Math.sin(theta) * this.radius, y, -Math.cos(theta) * this.radius)
+        uvs.push(u, t)
+      }
+    }
+    const row = segU + 1
+    for (let j = 0; j < segV; j++) {
+      for (let i = 0; i < segU; i++) {
+        const a = j * row + i
+        const b = a + 1
+        const c = a + row
+        const d = c + 1
+        indices.push(a, b, c, b, d, c)
+      }
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+    g.setIndex(indices)
+    return g
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Material con «viaje al pasado» (sepia, luz de vela, grano)                */
 /* -------------------------------------------------------------------------- */
@@ -346,6 +407,7 @@ export class MotoMendezEngine {
 
   private space: MotoMendezSpace | null = null
   private surface: PhotoSurface | null = null
+  private cylinder: CylindricalSurface | null = null
   private mode: RenderMode = 'panorama'
   private modelIsPast = false
   private loadToken = 0
@@ -416,7 +478,7 @@ export class MotoMendezEngine {
     this.isTouch = touch
     this.isLowMem = touch || (typeof devMem === 'number' && devMem <= 4)
     this.maxDpr = touch ? 1.5 : 2
-    this.maxAnisotropy = touch ? 4 : 8
+    this.maxAnisotropy = touch ? 4 : 16
     this.maxCachedTextures = this.isLowMem ? 3 : 4
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' })
     this.applyPixelRatio()
@@ -476,9 +538,10 @@ export class MotoMendezEngine {
 
   /* ------------------------------ Carga de salas ----------------------------- */
 
-  /** Elige la textura más liviana en móviles/poca RAM y la completa en escritorio. */
+  /** Elige la textura más liviana en móviles/GPUs con tope <8192 y la 6K en escritorio. */
   private imageUrlFor(space: MotoMendezSpace): string {
-    return this.isLowMem && space.imageMobile ? space.imageMobile : space.image
+    const useMobile = this.isLowMem || this.renderer.capabilities.maxTextureSize < 8192
+    return useMobile && space.imageMobile ? space.imageMobile : space.image
   }
 
   /** Habilita la precarga de salas vecinas (llamar recién cuando el usuario entra al recorrido). */
@@ -513,6 +576,7 @@ export class MotoMendezEngine {
     if (space.panorama.equirectangular) {
       // Panorámica 360° completa: una sola esfera, sin backdrop difuminado.
       this.surface = null
+      this.cylinder = null
       texture.wrapS = THREE.RepeatWrapping
       const sphereMat = createGradeMaterial(texture, 0, THREE.DoubleSide)
       const segW = this.isTouch ? 36 : 48
@@ -524,10 +588,34 @@ export class MotoMendezEngine {
       panoGroup.add(sphere)
       group.add(panoGroup)
       this.gradeMaterials = [sphereMat]
+    } else if (space.panorama.cylindrical) {
+      // Panorámica cilíndrica real (parcial o 360° horizontal cerrada): llena el visor sin bordes borrosos.
+      const img = texture.image as HTMLImageElement
+      const aspect = img.width / img.height
+      this.surface = null
+      this.cylinder = new CylindricalSurface(space.panorama, aspect, 20)
+      texture.wrapS = this.cylinder.isLoop ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping
+      texture.wrapT = THREE.ClampToEdgeWrapping
+      texture.needsUpdate = true
+      const cylMat = createGradeMaterial(texture, 0, THREE.FrontSide)
+      const segU = this.isTouch ? 72 : 120
+      const cyl = new THREE.Mesh(this.cylinder.buildGeometry(segU, 8), cylMat)
+      cyl.name = 'cylinder360'
+      cyl.renderOrder = 1
+      const backdropTex = this.getBackdrop(imgUrl, img, space.panorama.hfov)
+      const backMat = createGradeMaterial(backdropTex, 0, THREE.DoubleSide)
+      const backdrop = new THREE.Mesh(new THREE.SphereGeometry(60, this.isTouch ? 32 : 48, this.isTouch ? 16 : 24), backMat)
+      backdrop.name = 'backdrop'
+      backdrop.scale.x = -1
+      backdrop.rotation.y = -Math.PI / 2
+      panoGroup.add(backdrop, cyl)
+      group.add(panoGroup)
+      this.gradeMaterials = [cylMat, backMat]
     } else {
       // --- Entorno fotográfico de respaldo (foto parcial + fondo 360° difuminado) ---
       const img = texture.image as HTMLImageElement
       const aspect = img.width / img.height
+      this.cylinder = null
       this.surface = new PhotoSurface(space.panorama, aspect)
       const photoMat = createGradeMaterial(texture, 0.07)
       const seg = this.isTouch ? 64 : 96
@@ -711,6 +799,8 @@ export class MotoMendezEngine {
 
   private clearSpace() {
     this.clearHotspots()
+    this.surface = null
+    this.cylinder = null
     if (this.spaceGroup) {
       this.scene.remove(this.spaceGroup)
       disposeObject(this.spaceGroup, true)
@@ -725,10 +815,42 @@ export class MotoMendezEngine {
     this.events.onRenderMode(mode)
   }
 
-  /** FOV base responsivo: amplía ligeramente en móviles verticales para evitar efecto túnel. */
+  /** FOV máximo que mantiene la panorámica cilíndrica cubriendo el 100% del visor. */
+  private maxFovForSpace(): number {
+    if (!this.cylinder) return 92
+    const aspect = this.viewW / Math.max(1, this.viewH)
+    const maxV = ((this.cylinder.halfVfov * 2) / DEG) * 0.9
+    if (this.cylinder.isLoop || this.cylinder.hfov >= 165 * DEG) return clamp(maxV, 26, 64)
+    const maxH = (2 * Math.atan(Math.tan(this.cylinder.hfov * 0.48) / Math.max(0.35, aspect))) / DEG
+    return clamp(Math.min(maxV, maxH), 26, 64)
+  }
+
+  /** FOV base responsivo: ajusta a la altura de la cilíndrica o amplía ligeramente en móviles verticales. */
   private baseFov() {
+    if (this.cylinder) return this.maxFovForSpace()
     const aspect = this.viewW / Math.max(1, this.viewH)
     return aspect < 1 ? clamp(72 + (1 - aspect) * 24, 72, 86) : 72
+  }
+
+  /** Mantiene la cámara dentro de los límites nítidos de una panorámica cilíndrica. */
+  private clampCameraBounds() {
+    if (!this.cylinder || this.gyroEnabled || this.immersive !== 'none') return
+    const halfCamV = (this.camera.fov * 0.5) * DEG
+    const maxPitch = Math.max(0, this.cylinder.halfVfov * 0.96 - halfCamV)
+    const clampedPitch = clamp(this.pitch, -maxPitch, maxPitch)
+    if (clampedPitch !== this.pitch) {
+      this.pitch = clampedPitch
+      this.lookVel.y = 0
+    }
+    if (!this.cylinder.isLoop) {
+      const halfCamH = Math.atan(Math.tan(halfCamV) * this.camera.aspect)
+      const maxYaw = Math.max(0, this.cylinder.hfov * 0.5 - halfCamH)
+      const clampedYaw = clamp(this.yaw, -maxYaw, maxYaw)
+      if (clampedYaw !== this.yaw) {
+        this.yaw = clampedYaw
+        this.lookVel.x = 0
+      }
+    }
   }
 
   private resetView(space: MotoMendezSpace) {
@@ -737,6 +859,7 @@ export class MotoMendezEngine {
     this.userZoomed = false
     this.camera.fov = this.baseFov()
     this.camera.updateProjectionMatrix()
+    this.clampCameraBounds()
     this.rig.position.set(0, this.immersive === 'xr' ? -EYE_HEIGHT : 0, 0)
     this.lookVel.set(0, 0)
     this.gyroAlign = null
@@ -746,6 +869,7 @@ export class MotoMendezEngine {
 
   private hotspotWorld(h: InfoHotspot): THREE.Vector3 {
     if (this.mode !== 'panorama' && h.position3d) return new THREE.Vector3(...h.position3d)
+    if (this.cylinder) return this.cylinder.point(h.at.u, h.at.v, 0.94)
     if (this.surface) return this.surface.point(h.at.u, h.at.v, 0.94)
     // Proyección esférica exacta para panorámicas equirectangulares 360° (u: 0..1 → 360°, v: 0..1 → 180°).
     const theta = (h.at.u - 0.5) * Math.PI * 2
@@ -966,8 +1090,10 @@ export class MotoMendezEngine {
 
   zoom(delta: number) {
     this.userZoomed = true
-    this.camera.fov = clamp(this.camera.fov + delta, 32, 92)
+    const minFov = this.cylinder ? 22 : 32
+    this.camera.fov = clamp(this.camera.fov + delta, minFov, this.maxFovForSpace())
     this.camera.updateProjectionMatrix()
+    this.clampCameraBounds()
     this.invalidate()
   }
 
@@ -1018,6 +1144,7 @@ export class MotoMendezEngine {
       const k = this.lookFactor()
       this.yaw += dx * k
       if (!this.gyroEnabled) this.pitch = clamp(this.pitch + dy * k, -85 * DEG, 85 * DEG)
+      this.clampCameraBounds()
       const now = performance.now()
       const dt = Math.max(1, now - this.lastMoveT) / 1000
       this.lastMoveT = now
@@ -1026,8 +1153,10 @@ export class MotoMendezEngine {
       const d = this.pointerDistance()
       if (this.pinch.dist > 0 && d > 0) {
         this.userZoomed = true
-        this.camera.fov = clamp((this.pinch.fov * this.pinch.dist) / d, 32, 92)
+        const minFov = this.cylinder ? 22 : 32
+        this.camera.fov = clamp((this.pinch.fov * this.pinch.dist) / d, minFov, this.maxFovForSpace())
         this.camera.updateProjectionMatrix()
+        this.clampCameraBounds()
       }
     }
     this.invalidate()
@@ -1316,7 +1445,9 @@ export class MotoMendezEngine {
     this.viewH = h
     this.camera.aspect = w / h
     if (!this.userZoomed) this.camera.fov = this.baseFov()
+    else this.camera.fov = clamp(this.camera.fov, this.cylinder ? 22 : 32, this.maxFovForSpace())
     this.camera.updateProjectionMatrix()
+    this.clampCameraBounds()
     this.renderer.setSize(w, h, false)
     this.stereo.setSize(w, h)
     this.invalidate()
@@ -1350,6 +1481,7 @@ export class MotoMendezEngine {
     if (this.pointers.size === 0 && this.lookVel.lengthSq() > 1e-6) {
       this.yaw += this.lookVel.x * dt
       if (!this.gyroEnabled) this.pitch = clamp(this.pitch + this.lookVel.y * dt, -85 * DEG, 85 * DEG)
+      this.clampCameraBounds()
       this.lookVel.multiplyScalar(Math.pow(0.04, dt))
     }
 
@@ -1375,8 +1507,14 @@ export class MotoMendezEngine {
     if (this.keys.has('s') || this.keys.has('arrowdown')) my -= 1
     if (this.keys.has('a')) mx -= 1
     if (this.keys.has('d')) mx += 1
-    if (this.keys.has('arrowleft')) this.yaw += 1.4 * dt
-    if (this.keys.has('arrowright')) this.yaw -= 1.4 * dt
+    if (this.keys.has('arrowleft')) {
+      this.yaw += 1.4 * dt
+      this.clampCameraBounds()
+    }
+    if (this.keys.has('arrowright')) {
+      this.yaw -= 1.4 * dt
+      this.clampCameraBounds()
+    }
     if (xr) {
       const session = this.renderer.xr.getSession()
       session?.inputSources.forEach((src) => {
