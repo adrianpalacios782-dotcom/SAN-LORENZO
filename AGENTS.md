@@ -9,6 +9,7 @@
 - Dev: `npm run dev`. Phone/VR testing needs `npm run dev -- --host --open` (what `iniciar-dev.sh` does; `.bat` wrappers for Windows).
 - Build (typecheck + bundle): `npm run build` → `tsc -b && vite build` → `dist/`. Preview: `npm run preview -- --host`.
 - `iniciar-dev.sh` (Linux, re-opens in a terminal on double-click) and `*.bat` (Windows) are convenience wrappers; the `.sh` installs deps if `node_modules` is missing (pnpm → corepack pnpm → npm), chmods `node_modules/.bin`, then runs `npm run dev -- --host --open`. The `.bat` scripts call `npm install` directly.
+- Sharing/public URL: `iniciar-dev.sh`, `iniciar-dev.bat` (dev, port 5173) and `vista-previa-produccion.bat` (preview, port 4173) first launch `scripts/tunel.mjs --port <puerto>` in the background, print the public `https://*.trycloudflare.com` link, then start Vite with `--port <puerto> --strictPort`. The tunnel script downloads/caches `cloudflared` in `node_modules/.cache/huella-tunel` (falls back to `npx localtunnel`), writes the URL to `node_modules/.cache/huella-tunel/url.txt`, and exits when its parent launcher dies or the local server stops responding; the launchers also kill it on exit (`taskkill /T` on Windows). Disable with `TUNEL=0`; change port with `TUNEL_PORT=<puerto>` (also `--port` is passed to Vite).
 
 ## Typecheck gotchas (dev server will not catch these)
 - `tsconfig.app.json` enables `strict`, `noUnusedLocals`, `noUnusedParameters`, and `verbatimModuleSyntax`: unused vars/params fail `npm run build`, and type-only imports must use `import type { X }`.

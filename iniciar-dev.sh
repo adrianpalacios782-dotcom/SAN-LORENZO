@@ -22,8 +22,51 @@ if [ ! -t 0 ] && [ -z "${RUNNING_IN_TERMINAL:-}" ]; then
   done
 fi
 
+PUERTO="${TUNEL_PORT:-5173}"
+TUNEL_DIR="node_modules/.cache/huella-tunel"
+TUNEL_LOG="$TUNEL_DIR/tunel.log"
+TUNEL_URL_FILE="$TUNEL_DIR/url.txt"
+TUNEL_PID=""
+
+detener_tunel() {
+  if [ -n "$TUNEL_PID" ] && kill -0 "$TUNEL_PID" 2>/dev/null; then
+    kill "$TUNEL_PID" 2>/dev/null || true
+    wait "$TUNEL_PID" 2>/dev/null || true
+  fi
+  TUNEL_PID=""
+}
+
+iniciar_tunel() {
+  mkdir -p "$TUNEL_DIR"
+  rm -f "$TUNEL_URL_FILE"
+  TUNEL_PADRE_PID="$$" node scripts/tunel.mjs --port "$PUERTO" >"$TUNEL_LOG" 2>&1 &
+  TUNEL_PID=$!
+
+  local intento
+  for intento in $(seq 1 50); do
+    if [ -s "$TUNEL_URL_FILE" ]; then
+      ENLACE_PUBLICO="$(head -n 1 "$TUNEL_URL_FILE")"
+      echo "Enlace público (compártelo): $ENLACE_PUBLICO"
+      echo
+      return 0
+    fi
+    if ! kill -0 "$TUNEL_PID" 2>/dev/null; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  echo "[AVISO] No se pudo generar el enlace público (revisa la conexión a internet)."
+  echo "        El servidor local y de red sigue funcionando igual."
+  echo "        Detalle: $TUNEL_LOG"
+  echo
+  detener_tunel
+  return 1
+}
+
 pause_on_exit() {
   local code=$?
+  detener_tunel
   echo
   if [ "$code" -ne 0 ]; then
     echo "[ERROR] El script terminó con código $code."
@@ -66,7 +109,26 @@ if [ -d "node_modules/.bin" ]; then
   chmod -f +x node_modules/.bin/* 2>/dev/null || true
 fi
 
+puerto_ocupado() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$PUERTO") 2>/dev/null
+}
+
+if puerto_ocupado; then
+  echo "[ERROR] El puerto $PUERTO ya está en uso."
+  echo "        Cierra el proceso que lo ocupa o usa otro puerto:"
+  echo "        TUNEL_PORT=5174 ./iniciar-dev.sh"
+  exit 1
+fi
+
+if [ "${TUNEL:-1}" != "0" ]; then
+  echo "Generando enlace público para compartir (túnel)..."
+  iniciar_tunel || true
+else
+  echo "Túnel desactivado (TUNEL=0)."
+  echo
+fi
+
 echo "Iniciando servidor local y de red (accesible desde el celular)..."
-echo "Presiona Ctrl + C para detenerlo."
+echo "Presiona Ctrl + C para detenerlo (el túnel también se cierra)."
 echo
-npm run dev -- --host --open
+npm run dev -- --host --port "$PUERTO" --strictPort --open
