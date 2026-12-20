@@ -245,14 +245,16 @@ const gradeFragment = /* glsl */ `
     vec4 tex = texture2D(map, vUv);
     vec3 col = tex.rgb;
 
-    float l = dot(col, vec3(0.299, 0.587, 0.114));
-    vec3 sepia = vec3(l * 1.08 + 0.03, l * 0.9 + 0.015, l * 0.66);
-    vec3 past = mix(col, sepia, 0.7);
-    float flick = 0.93 + 0.05 * sin(uTime * 6.3 + sin(uTime * 11.7)) + 0.02 * sin(uTime * 23.0);
-    past *= mix(vec3(1.0), vec3(1.16, 0.96, 0.72) * flick, uCandle);
-    past = (past - 0.5) * 1.06 + 0.5;
-    past += (hash(vUv * vec2(1733.0, 911.0) + fract(uTime)) - 0.5) * 0.045;
-    col = mix(col, max(past, 0.0), uPast);
+    if (uPast > 0.0001) {
+      float l = dot(col, vec3(0.299, 0.587, 0.114));
+      vec3 sepia = vec3(l * 1.08 + 0.03, l * 0.9 + 0.015, l * 0.66);
+      vec3 past = mix(col, sepia, 0.7);
+      float flick = 0.93 + 0.05 * sin(uTime * 6.3 + sin(uTime * 11.7)) + 0.02 * sin(uTime * 23.0);
+      past *= mix(vec3(1.0), vec3(1.16, 0.96, 0.72) * flick, uCandle);
+      past = (past - 0.5) * 1.06 + 0.5;
+      past += (hash(vUv * vec2(1733.0, 911.0) + fract(uTime)) - 0.5) * 0.045;
+      col = mix(col, max(past, 0.0), uPast);
+    }
 
     float a = 1.0;
     if (uFeather > 0.0) {
@@ -400,6 +402,8 @@ export class MotoMendezEngine {
 
   private textureCache = new Map<string, Promise<THREE.Texture>>()
   private backdropCache = new Map<string, THREE.Texture>()
+  /** URLs de texturas usadas por la escena actual: nunca se expulsan del caché mientras están en pantalla. */
+  private sceneUrls = new Set<string>()
   private existsCache = new Map<string, Promise<boolean>>()
   private gradeMaterials: THREE.ShaderMaterial[] = []
   private markerTextures = { info: createMarkerTexture('info'), nav: createMarkerTexture('nav') }
@@ -455,8 +459,8 @@ export class MotoMendezEngine {
   private readonly maxDpr: number
   private readonly maxAnisotropy: number
   private readonly maxCachedTextures: number
+  private readonly maxTextureDimension: number
   private preloadEnabled = false
-  private activeImageUrl = ''
   private userZoomed = false
   private xrLines: THREE.Line[] = []
   private tmpV = new THREE.Vector3()
@@ -478,9 +482,10 @@ export class MotoMendezEngine {
     this.isTouch = touch
     this.isLowMem = touch || (typeof devMem === 'number' && devMem <= 4)
     this.maxDpr = touch ? 1.5 : 2
-    this.maxAnisotropy = touch ? 4 : 16
-    this.maxCachedTextures = this.isLowMem ? 3 : 4
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' })
+    this.maxAnisotropy = touch ? 4 : 8
+    this.maxCachedTextures = this.isLowMem ? 2 : 3
+    this.renderer = new THREE.WebGLRenderer({ antialias: !this.isLowMem, alpha: false, powerPreference: 'high-performance' })
+    this.maxTextureDimension = Math.min(this.isLowMem ? 2048 : 4096, this.renderer.capabilities.maxTextureSize)
     this.applyPixelRatio()
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.xr.enabled = true
@@ -538,10 +543,27 @@ export class MotoMendezEngine {
 
   /* ------------------------------ Carga de salas ----------------------------- */
 
-  /** Elige la textura más liviana en móviles/GPUs con tope <8192 y la 6K en escritorio. */
+  /** URL final de mayor calidad según dispositivo/GPU (assets ya dimensionados a <=4096 escritorio / <=2048 móvil). */
   private imageUrlFor(space: MotoMendezSpace): string {
     const useMobile = this.isLowMem || this.renderer.capabilities.maxTextureSize < 8192
     return useMobile && space.imageMobile ? space.imageMobile : space.image
+  }
+
+  /** URL liviana para pintar de inmediato (carga progresiva) y precargar vecinos. */
+  private previewUrlFor(space: MotoMendezSpace): string {
+    return space.imageMobile ?? space.image
+  }
+
+  /** Ajusta wrapping/repetición de una textura panorámica según el tipo de sala. */
+  private configurePanoTexture(texture: THREE.Texture, space: MotoMendezSpace) {
+    const pano = space.panorama
+    const repeat = pano.equirectangular === true || (pano.cylindrical === true && pano.hfov >= 359.5)
+    const wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping
+    if (texture.wrapS !== wrapS || texture.wrapT !== THREE.ClampToEdgeWrapping) {
+      texture.wrapS = wrapS
+      texture.wrapT = THREE.ClampToEdgeWrapping
+      texture.needsUpdate = true
+    }
   }
 
   /** Habilita la precarga de salas vecinas (llamar recién cuando el usuario entra al recorrido). */
@@ -551,7 +573,7 @@ export class MotoMendezEngine {
     if (enabled && !was && this.space) this.preloadNeighbors(this.space)
   }
 
-  /** Carga un ambiente. Muestra la foto inmersiva al instante y, si existe, sustituye por el modelo 3D. */
+  /** Carga un ambiente. Pinta primero la variante móvil y luego la sustituye por la de alta calidad. */
   async loadSpace(space: MotoMendezSpace, past: boolean): Promise<RenderMode> {
     const token = ++this.loadToken
     this.space = space
@@ -559,12 +581,14 @@ export class MotoMendezEngine {
     this.candle = space.past.lighting === 'candle' ? 1 : 0
     this.closeInfoPanel()
 
-    const imgUrl = this.imageUrlFor(space)
-    this.activeImageUrl = imgUrl
-    const texture = await this.loadTexture(imgUrl)
+    const finalUrl = this.imageUrlFor(space)
+    const previewUrl = this.previewUrlFor(space)
+    const texture = await this.loadTexture(previewUrl)
     if (token !== this.loadToken || this.disposed) return this.mode
 
     this.clearSpace()
+    this.sceneUrls.add(previewUrl)
+    this.configurePanoTexture(texture, space)
     this.modelIsPast = false
     const group = new THREE.Group()
     this.spaceGroup = group
@@ -577,7 +601,6 @@ export class MotoMendezEngine {
       // Panorámica 360° completa: una sola esfera, sin backdrop difuminado.
       this.surface = null
       this.cylinder = null
-      texture.wrapS = THREE.RepeatWrapping
       const sphereMat = createGradeMaterial(texture, 0, THREE.DoubleSide)
       const segW = this.isTouch ? 36 : 48
       const segH = this.isTouch ? 18 : 24
@@ -590,30 +613,34 @@ export class MotoMendezEngine {
       this.gradeMaterials = [sphereMat]
     } else if (space.panorama.cylindrical) {
       // Panorámica cilíndrica real (parcial o 360° horizontal cerrada): llena el visor sin bordes borrosos.
-      const img = texture.image as HTMLImageElement
+      const img = texture.image as ImageBitmap | HTMLImageElement
       const aspect = img.width / img.height
       this.surface = null
       this.cylinder = new CylindricalSurface(space.panorama, aspect, 20)
-      texture.wrapS = this.cylinder.isLoop ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping
-      texture.wrapT = THREE.ClampToEdgeWrapping
-      texture.needsUpdate = true
       const cylMat = createGradeMaterial(texture, 0, THREE.FrontSide)
       const segU = this.isTouch ? 72 : 120
       const cyl = new THREE.Mesh(this.cylinder.buildGeometry(segU, 8), cylMat)
       cyl.name = 'cylinder360'
       cyl.renderOrder = 1
-      const backdropTex = this.getBackdrop(imgUrl, img, space.panorama.hfov)
-      const backMat = createGradeMaterial(backdropTex, 0, THREE.DoubleSide)
-      const backdrop = new THREE.Mesh(new THREE.SphereGeometry(60, this.isTouch ? 32 : 48, this.isTouch ? 16 : 24), backMat)
-      backdrop.name = 'backdrop'
-      backdrop.scale.x = -1
-      backdrop.rotation.y = -Math.PI / 2
-      panoGroup.add(backdrop, cyl)
-      group.add(panoGroup)
-      this.gradeMaterials = [cylMat, backMat]
+      if (this.cylinder.isLoop) {
+        // 360° cerrado: el cilindro cubre todo el horizonte; la esfera de fondo es redundante.
+        panoGroup.add(cyl)
+        group.add(panoGroup)
+        this.gradeMaterials = [cylMat]
+      } else {
+        const backdropTex = this.getBackdrop(previewUrl, img, space.panorama.hfov)
+        const backMat = createGradeMaterial(backdropTex, 0, THREE.DoubleSide)
+        const backdrop = new THREE.Mesh(new THREE.SphereGeometry(60, this.isTouch ? 32 : 48, this.isTouch ? 16 : 24), backMat)
+        backdrop.name = 'backdrop'
+        backdrop.scale.x = -1
+        backdrop.rotation.y = -Math.PI / 2
+        panoGroup.add(backdrop, cyl)
+        group.add(panoGroup)
+        this.gradeMaterials = [cylMat, backMat]
+      }
     } else {
       // --- Entorno fotográfico de respaldo (foto parcial + fondo 360° difuminado) ---
-      const img = texture.image as HTMLImageElement
+      const img = texture.image as ImageBitmap | HTMLImageElement
       const aspect = img.width / img.height
       this.cylinder = null
       this.surface = new PhotoSurface(space.panorama, aspect)
@@ -622,7 +649,7 @@ export class MotoMendezEngine {
       const photo = new THREE.Mesh(this.surface.buildGeometry(seg, seg), photoMat)
       photo.name = 'photo'
       photo.renderOrder = 1
-      const backdropTex = this.getBackdrop(imgUrl, img, space.panorama.hfov)
+      const backdropTex = this.getBackdrop(previewUrl, img, space.panorama.hfov)
       const backMat = createGradeMaterial(backdropTex, 0, THREE.DoubleSide)
       const backdrop = new THREE.Mesh(new THREE.SphereGeometry(60, this.isTouch ? 32 : 48, this.isTouch ? 16 : 24), backMat)
       backdrop.name = 'backdrop'
@@ -638,11 +665,34 @@ export class MotoMendezEngine {
     this.buildHotspots(space)
     this.setMode('panorama')
 
+    // Carga progresiva: en escritorio con GPU suficiente, sustituir la vista previa por la resolución completa.
+    if (finalUrl !== previewUrl) void this.upgradePanoTexture(space, finalUrl, previewUrl, token)
+
     // --- Modelo 3D (Gaussian Splat / GLB) si está disponible ---
     void this.tryUpgradeToModel(space, past, token, panoGroup)
     this.preloadNeighbors(space)
     this.invalidate()
     return this.mode
+  }
+
+  /** Sustituye la textura de vista previa por la de alta calidad sin reconstruir la escena. */
+  private async upgradePanoTexture(space: MotoMendezSpace, finalUrl: string, previewUrl: string, token: number) {
+    try {
+      const texture = await this.loadTexture(finalUrl)
+      if (token !== this.loadToken || this.disposed || this.space !== space) return
+      const mainMat = this.gradeMaterials[0]
+      if (!mainMat) return
+      this.configurePanoTexture(texture, space)
+      mainMat.uniforms.map.value = texture
+      this.sceneUrls.delete(previewUrl)
+      this.sceneUrls.add(finalUrl)
+      // La vista previa ya no está en pantalla: liberar su textura GPU (el backdrop de 256px se conserva).
+      if (!this.sceneUrls.has(previewUrl)) this.dropTexture(previewUrl)
+      this.evictOldTextures()
+      this.invalidate()
+    } catch (err) {
+      if (import.meta.env.DEV) console.warn(`[MotoMendezVR] No se pudo cargar la textura en alta calidad ${finalUrl}; se mantiene la vista previa.`, err)
+    }
   }
 
   private async tryUpgradeToModel(space: MotoMendezSpace, past: boolean, token: number, panoGroup: THREE.Group) {
@@ -716,8 +766,8 @@ export class MotoMendezEngine {
       this.textureCache.set(url, p)
       return p
     }
-    p = this.loadImage(url).then((img) => {
-      const t = new THREE.Texture(img)
+    p = this.loadImage(url).then((source) => {
+      const t = new THREE.Texture(source)
       t.colorSpace = THREE.SRGBColorSpace
       t.anisotropy = Math.min(this.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy())
       t.generateMipmaps = true
@@ -731,14 +781,34 @@ export class MotoMendezEngine {
     return p
   }
 
-  /** Libera texturas más antiguas para no saturar VRAM en celulares. */
+  /** Libera textura GPU y su bitmap (si lo hay). */
+  private releaseTexture(t: THREE.Texture) {
+    const src = t.image as unknown
+    t.dispose()
+    if (typeof ImageBitmap !== 'undefined' && src instanceof ImageBitmap) {
+      try {
+        src.close()
+      } catch {
+        /* ya cerrado */
+      }
+    }
+  }
+
+  /** Elimina una URL concreta del caché (p. ej. vista previa ya sustituida). */
+  private dropTexture(url: string) {
+    const p = this.textureCache.get(url)
+    if (!p) return
+    this.textureCache.delete(url)
+    void p.then((t) => this.releaseTexture(t)).catch(() => undefined)
+  }
+
+  /** Libera texturas más antiguas para no saturar VRAM en celulares (nunca las de la escena actual). */
   private evictOldTextures() {
-    const activeUrl = this.activeImageUrl
     for (const [url, promise] of this.textureCache) {
       if (this.textureCache.size <= this.maxCachedTextures) break
-      if (url === activeUrl) continue
+      if (this.sceneUrls.has(url)) continue
       this.textureCache.delete(url)
-      void promise.then((t) => t.dispose()).catch(() => undefined)
+      void promise.then((t) => this.releaseTexture(t)).catch(() => undefined)
       const bd = this.backdropCache.get(url)
       if (bd) {
         bd.dispose()
@@ -747,9 +817,32 @@ export class MotoMendezEngine {
     }
   }
 
-  /** Carga la imagen y espera a que esté decodificada antes de subirla a GPU. */
-  private loadImage(url: string): Promise<HTMLImageElement> {
-    return new Promise((resolve, reject) => {
+  /** Carga y decodifica la imagen fuera del hilo principal y la limita al tamaño de textura del dispositivo. */
+  private async loadImage(url: string): Promise<ImageBitmap | HTMLImageElement> {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const res = await fetch(url)
+        if (!res.ok) throw new Error(`No se pudo cargar la imagen: ${url}`)
+        const blob = await res.blob()
+        // Three ignora texture.flipY con ImageBitmap: el volteo vertical se aplica al crearlo.
+        let bitmap = await createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none' })
+        const maxSide = Math.max(bitmap.width, bitmap.height)
+        if (maxSide > this.maxTextureDimension) {
+          const scale = this.maxTextureDimension / maxSide
+          const resized = await createImageBitmap(bitmap, {
+            resizeWidth: Math.max(1, Math.round(bitmap.width * scale)),
+            resizeHeight: Math.max(1, Math.round(bitmap.height * scale)),
+            resizeQuality: 'high',
+          })
+          bitmap.close()
+          bitmap = resized
+        }
+        return bitmap
+      } catch (err) {
+        if (import.meta.env.DEV) console.warn(`[MotoMendezVR] createImageBitmap falló para ${url}; usando Image().`, err)
+      }
+    }
+    return new Promise<HTMLImageElement>((resolve, reject) => {
       const img = new Image()
       img.decoding = 'async'
       img.onerror = () => reject(new Error(`No se pudo cargar la imagen: ${url}`))
@@ -761,7 +854,7 @@ export class MotoMendezEngine {
     })
   }
 
-  private getBackdrop(url: string, img: HTMLImageElement, hfov: number) {
+  private getBackdrop(url: string, img: ImageBitmap | HTMLImageElement, hfov: number) {
     let t = this.backdropCache.get(url)
     if (!t) {
       t = createBackdropTexture(img, hfov)
@@ -780,6 +873,7 @@ export class MotoMendezEngine {
     const run = () => {
       if (this.disposed || this.space !== space) return
       targets.forEach((n) => {
+        // Precargar solo la variante liviana: al entrar se pinta al instante y luego llega la de alta calidad.
         const url = this.imageFor(n.target)
         if (url && !this.textureCache.has(url)) this.loadTexture(url).catch(() => undefined)
       })
@@ -789,9 +883,9 @@ export class MotoMendezEngine {
   }
 
   private neighborImages = new Map<SpaceId, string>()
-  /** Registro de imágenes de salas para la precarga (lo llena el componente). */
+  /** Registro de imágenes livianas de salas para la precarga (lo llena el componente). */
   registerSpaces(spaces: MotoMendezSpace[]) {
-    spaces.forEach((s) => this.neighborImages.set(s.id, this.imageUrlFor(s)))
+    spaces.forEach((s) => this.neighborImages.set(s.id, this.previewUrlFor(s)))
   }
   private imageFor(id: SpaceId) {
     return this.neighborImages.get(id) ?? ''
@@ -801,6 +895,7 @@ export class MotoMendezEngine {
     this.clearHotspots()
     this.surface = null
     this.cylinder = null
+    this.sceneUrls.clear()
     if (this.spaceGroup) {
       this.scene.remove(this.spaceGroup)
       disposeObject(this.spaceGroup, true)
@@ -1641,7 +1736,7 @@ export class MotoMendezEngine {
     this.clearSpace()
     this.closeInfoPanel()
     this.backdropCache.forEach((t) => t.dispose())
-    this.textureCache.forEach((p) => void p.then((t) => t.dispose()).catch(() => undefined))
+    this.textureCache.forEach((p) => void p.then((t) => this.releaseTexture(t)).catch(() => undefined))
     this.markerTextures.info.dispose()
     this.markerTextures.nav.dispose()
     disposeObject(this.dust, true)

@@ -26,6 +26,9 @@ interface GuidePlayerHandle {
   play: () => void
 }
 
+/** Temporal: stick virtual deshabilitado en todo el recorrido; poner `true` para reactivarlo. */
+const JOYSTICK_ENABLED = false
+
 /**
  * Casa del Moto Méndez · Recorrido 3D / Realidad Virtual
  * Huella Chapaca — «San Lorenzo te conquista»
@@ -296,8 +299,8 @@ export default function MotoMendezVR() {
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 10px)' }}
       >
         {controlsVisible && (
-          <div className="flex items-end justify-between gap-3">
-            <Joystick onMove={(x, y) => engineRef.current?.setMove(x, y)} />
+          <div className={`flex items-end gap-3 ${JOYSTICK_ENABLED ? 'justify-between' : 'justify-end'}`}>
+            {JOYSTICK_ENABLED && <Joystick onMove={(x, y) => engineRef.current?.setMove(x, y)} />}
             <TimeTravelToggle past={past} onToggle={togglePast} />
           </div>
         )}
@@ -777,7 +780,9 @@ function Intro({ onEnter, ready, error }: { onEnter: () => void; ready: boolean;
   return (
     <div className="absolute inset-0 z-50 flex flex-col justify-end overflow-hidden bg-tierra-950">
       <img
-        src="/images/moto-mendez/intro-fachada.jpg"
+        src="/images/moto-mendez/intro-fachada.webp"
+        srcSet="/images/moto-mendez/intro-fachada-s.webp 960w, /images/moto-mendez/intro-fachada-m.webp 1280w, /images/moto-mendez/intro-fachada.webp 1920w"
+        sizes="100vw"
         alt="Fachada de la Casa del Moto Méndez"
         decoding="async"
         fetchPriority="high"
