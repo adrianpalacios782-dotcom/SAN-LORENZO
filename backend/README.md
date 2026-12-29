@@ -23,7 +23,7 @@ Desde la raíz del repositorio:
 iniciar-dev.bat         # Windows (también vista-previa-produccion.bat)
 ```
 
-Los lanzadores arrancan automáticamente este backend (mediante `scripts/chat-backend.mjs`), crean `backend/.env` si falta, instalan sus dependencias si hace falta, lo cierran al salir de Vite y muestran su log en `node_modules/.cache/huella-tunel/backend.log`.
+Los lanzadores arrancan automáticamente este backend (mediante `scripts/chat-backend.mjs`), crean `backend/.env` si falta, instalan sus dependencias si hace falta, lo cierran al salir de Vite y muestran su log en `node_modules/.cache/huella-tunel/backend-<puerto>.log`.
 
 - `CHAT_BACKEND=0` desactiva el backend en los lanzadores.
 - Los lanzadores fijan `CHAT_PID_FILE` por puerto (`node_modules/.cache/huella-tunel/backend-<puerto>.pid`): si un lanzador reutiliza el `8787` ya ocupado, no crea PID y al cerrarse no detiene el backend ajeno.
@@ -118,4 +118,6 @@ Desde `backend/` (o con `npm --prefix backend run ...` desde la raíz):
 
 ## Alcance
 
-Este backend y el chat son **solo texto**: no usan avatar GLB, lip-sync ni `speechSynthesis`, y no modifican `engine.ts`, `useGuideNarration.ts` ni `GuidePlayer`. Para un despliegue público en producción haría falta hospedar este Express aparte (Vercel solo sirve el frontend estático en este repo) y configurar HTTPS, `CORS` de producción, límites antiabuso y política de privacidad.
+Este backend y el chat (`GuideChat.tsx`) son **solo texto**: responden en español y no usan TTS, subtítulos ni avatar 3D. El recorrido tiene por separado su narración con MP3 + subtítulos ES/EN (`useGuideNarration.ts`, `GuidePlayer`) y el avatar 3D (`public/models/guia_huella_chapaca.glb`, animado desde `engine.ts`); están conectados entre sí, no al chat.
+
+Para un despliegue público en producción hay dos caminos documentados en [`docs/DESPLIEGUE-VERCEL.md`](../docs/DESPLIEGUE-VERCEL.md): convertir este backend a funciones serverless en `api/` dentro del mismo proyecto de Vercel, o hospedar este Express aparte y apuntar el frontend con `VITE_GUIDE_API_URL` + `FRONTEND_ORIGIN`. En ambos casos se debe configurar HTTPS, CORS de producción, límites antiabuso y política de privacidad.
