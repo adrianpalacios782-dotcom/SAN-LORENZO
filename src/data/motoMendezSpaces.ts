@@ -123,6 +123,11 @@ export interface MotoMendezSpace {
     /** Ruta del .mp3 de la sala; vacío = usar voz sintetizada (TTS). */
     audio: string
     cues: GuideCue[]
+    /** Textos del chat conversacional con IA (guía conversacional). */
+    chat: {
+      greeting: string
+      suggestions: string[]
+    }
   }
   past: {
     caption: string
@@ -238,6 +243,15 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
           textEn: 'Above the door, a plaque commemorates it as the House of the Liberators of America. Let us walk through the entrance hall together.',
         },
       ],
+      chat: {
+        greeting:
+          '¡Bienvenido a Huella Chapaca! Estamos frente a la casa del Moto Méndez. Puedo contarte sobre su arquitectura, su balcón o quién fue Eustaquio Méndez. ¿Qué te gustaría saber?',
+        suggestions: [
+          '¿Cómo está construida la casona?',
+          '¿Qué tiene de especial el balcón esquinero?',
+          '¿Quién fue el Moto Méndez?',
+        ],
+      },
     },
     past: {
       caption: 'Hacia 1820 la calle era de tierra apisonada y la casona, recién encalada, servía de punto de reunión de los montoneros del valle.',
@@ -324,6 +338,15 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
           textEn: 'The main gallery awaits us on the left, where his historical relics are preserved.',
         },
       ],
+      chat: {
+        greeting:
+          'Estamos en el zaguán, la entrada que unía la calle con la vida de la casa. ¿Quieres saber por qué le decían «Moto», qué pasó en La Tablada o qué es el ladrillo pastelero?',
+        suggestions: [
+          '¿Por qué le decían «Moto» Méndez?',
+          '¿Qué fue la Batalla de La Tablada?',
+          '¿Qué es el piso de ladrillo pastelero?',
+        ],
+      },
     },
     past: {
       caption: 'En 1820 el zaguán recibía a caballo a los partidarios del Moto; aquí se dejaban monturas, ponchos y lanzas.',
@@ -424,6 +447,15 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
           textEn: 'From here, you can visit the bedroom, go up to the balcony, or step out into the central courtyard.',
         },
       ],
+      chat: {
+        greeting:
+          'Bienvenido a la galería principal, el corazón del museo. Aquí se guardan armas, medallas y el óleo de los montoneros. ¿Sobre cuál te gustaría conversar?',
+        suggestions: [
+          '¿Qué cuenta la tradición del sable de Belgrano?',
+          '¿Quiénes eran los montoneros del valle?',
+          '¿Cómo es el techo de cañahueca?',
+        ],
+      },
     },
     past: {
       caption: 'Recreación: hacia 1820 esta sala era el gran salón de la casa, iluminado por velas de sebo y lleno de aperos, monturas y armas listas para el combate.',
@@ -510,6 +542,15 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
           textEn: 'Here in San Lorenzo, Moto Méndez spent his final years until his death in eighteen forty-one.',
         },
       ],
+      chat: {
+        greeting:
+          'Entramos a la habitación más íntima de la casa. Podemos conversar sobre las camas que se conservan aquí y los últimos años del Moto Méndez.',
+        suggestions: [
+          '¿Cómo es la cama del Moto Méndez?',
+          '¿De quién es la cama tallada?',
+          '¿Dónde pasó sus últimos años Eustaquio Méndez?',
+        ],
+      },
     },
     past: {
       caption: 'Recreación: en 1820 la habitación tenía piso de tierra apisonada, un baúl de cuero, ponchos de lana y una vela sobre un taburete.',
@@ -597,6 +638,15 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
           textEn: 'Let us go downstairs now to discover the central courtyard of the house.',
         },
       ],
+      chat: {
+        greeting:
+          'Estamos en el balcón superior, el mirador de la casa. Desde aquí se ven las calles de San Lorenzo y los cerros del valle. ¿Qué te gustaría conocer?',
+        suggestions: [
+          '¿Cómo es la balaustrada del balcón?',
+          '¿Qué se ve desde este mirador?',
+          '¿Qué se celebra en San Lorenzo?',
+        ],
+      },
     },
     past: {
       caption: 'Recreación: en 1820 desde aquí se vigilaba el camino; un jinete al galope anunciaba la llegada de las tropas.',
@@ -684,6 +734,15 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
           textEn: 'Let us continue to the back garden, where the old well awaits us.',
         },
       ],
+      chat: {
+        greeting:
+          'Llegamos al patio central, con su árbol centenario, el horno de barro y el gran mural. ¿Sobre cuál de estos rincones quieres preguntarme?',
+        suggestions: [
+          '¿Qué escenas cuenta el mural tallado?',
+          '¿Qué se hornea en el horno de barro?',
+          '¿Qué árbol da sombra al patio?',
+        ],
+      },
     },
     past: {
       caption: 'Recreación: en 1820 el patio era el centro de la vida doméstica; el horno humeaba al alba y los caballos descansaban a la sombra.',
@@ -770,6 +829,15 @@ export const MOTO_MENDEZ_SPACES: MotoMendezSpace[] = [
           textEn: 'Thank you for joining us. Remember: San Lorenzo will captivate you.',
         },
       ],
+      chat: {
+        greeting:
+          'Estamos en el jardín posterior. Aquí están el pozo de piedra, la higuera y las siluetas chapacas. ¿Qué te gustaría descubrir de este rincón?',
+        suggestions: [
+          '¿Para qué servía el pozo de piedra?',
+          '¿Qué representan las siluetas pintadas?',
+          '¿Por qué es típica la higuera en el valle?',
+        ],
+      },
     },
     past: {
       caption: 'Recreación: en 1820 aquí estaba la huerta familiar, con maíz, higueras y el pozo como única fuente de agua.',

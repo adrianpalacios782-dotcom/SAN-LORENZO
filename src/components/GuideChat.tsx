@@ -1,761 +1,389 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import type { SpaceId } from '../data/motoMendezSpaces'
+import { Icon } from './moto-mendez/icons'
+import { GuideApiError, askVirtualGuide, fetchGuideHealth, type ChatTurn } from './moto-mendez/virtualGuideApi'
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-
-type Message = {
-  role: 'user' | 'assistant'
-  content: string
+interface LocalTurn extends ChatTurn {
+  id: number
+  error?: boolean
 }
 
-type GuideChatProps = {
-  spaceId: string
+type HealthState = 'checking' | 'ok' | 'unavailable'
+
+interface GuideChatProps {
+  spaceId: SpaceId
   spaceName: string
-}
-
-type ChatResponse = {
-  answer?: string
-  message?: string
-  error?: string
-}
-
-type RoomChatConfig = {
   greeting: string
   suggestions: string[]
+  /** Oculta el chat (conservando su estado) cuando hay modales, controles ocultos o modo VR. */
+  hiddenByUi: boolean
+  /** Distancia en px desde el borde inferior, calculada sobre los controles inferiores. */
+  bottomOffset: number
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }
 
-const API_URL = (
-  import.meta.env.VITE_GUIDE_API_URL || 'http://localhost:8787'
-).replace(/\/$/, '')
-
-// Mensajes y preguntas específicas para cada sala.
-const roomChatConfig: Record<string, RoomChatConfig> = {
-  'exterior-fachada': {
-    greeting:
-      '¡Hola! Bienvenido a Huella Chapaca. Estamos frente a la fachada de la Casa del Moto Méndez. ¿Qué te gustaría conocer sobre este espacio?',
-    suggestions: [
-      '¿Cómo está construida esta casona?',
-      '¿Qué características tiene su balcón?',
-      '¿Quién fue el Moto Méndez?',
-    ],
-  },
-
-  'zaguan-recepcion': {
-    greeting:
-      '¡Qué gusto acompañarte! Nos encontramos en el zaguán de ingreso. Podemos conocer los elementos que forman parte de este espacio. ¿Qué te gustaría descubrir?',
-    suggestions: [
-      '¿Qué es un zaguán?',
-      '¿Qué representa el retrato?',
-      '¿Qué elementos podemos observar aquí?',
-    ],
-  },
-
-  'galeria-reliquias': {
-    greeting:
-      '¡Bienvenido a la galería principal! Este espacio forma parte de nuestro recorrido por la casa. ¿Qué te gustaría conocer?',
-    suggestions: [
-      '¿Qué reliquias se conservan aquí?',
-      '¿Qué objetos están documentados?',
-      '¿Qué historia tiene esta galería?',
-    ],
-  },
-
-  'dormitorio-historico': {
-    greeting:
-      'Ahora nos encontramos en el dormitorio histórico. Te acompaño a descubrir lo que se conoce sobre este ambiente. ¿Qué te gustaría preguntar?',
-    suggestions: [
-      '¿Qué se conoce de este dormitorio?',
-      '¿Qué elementos están documentados?',
-      '¿Se conoce quién utilizaba este ambiente?',
-    ],
-  },
-
-  'balcon-mirador': {
-    greeting:
-      '¡Qué interesante espacio para explorar! Estamos en el balcón mirador. ¿Te gustaría conocer sus características o saber qué información histórica tenemos sobre él?',
-    suggestions: [
-      '¿Qué características tiene este balcón?',
-      '¿Qué detalles arquitectónicos puedo observar?',
-      '¿Se conoce su uso histórico?',
-    ],
-  },
-
-  'patio-mural': {
-    greeting:
-      '¡Bienvenido al patio! Continuamos nuestro recorrido por Huella Chapaca. ¿Qué te gustaría conocer sobre este ambiente?',
-    suggestions: [
-      '¿Qué representa el mural?',
-      '¿Quién realizó el mural?',
-      '¿Qué elementos podemos observar?',
-    ],
-  },
-
-  'jardin-pozo': {
-    greeting:
-      '¡Llegamos al jardín y al pozo! Estoy aquí para acompañarte y compartir la información disponible sobre este espacio. ¿Qué te gustaría saber?',
-    suggestions: [
-      '¿Qué se conoce sobre este pozo?',
-      '¿Qué características tiene?',
-      '¿Cuál era su uso histórico?',
-    ],
-  },
-}
-
-const defaultConfig: RoomChatConfig = {
-  greeting:
-    '¡Hola! Soy tu guía virtual de Huella Chapaca. Estoy aquí para acompañarte durante tu recorrido. ¿Qué te gustaría conocer?',
-  suggestions: [
-    '¿Quién fue el Moto Méndez?',
-    'Cuéntame la historia de este lugar',
-    '¿Qué puedo observar aquí?',
-  ],
-}
-
-export default function GuideChat({ spaceId, spaceName }: GuideChatProps) {
-  const [isOpen, setIsOpen] = useState(false)
+export default function GuideChat({
+  spaceId,
+  spaceName,
+  greeting,
+  suggestions,
+  hiddenByUi,
+  bottomOffset,
+  open,
+  onOpenChange,
+}: GuideChatProps) {
   const [question, setQuestion] = useState('')
   const [loading, setLoading] = useState(false)
-  const [messages, setMessages] = useState<Message[]>([])
+  const [turns, setTurns] = useState<LocalTurn[]>([])
+  const [health, setHealth] = useState<HealthState>('checking')
 
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  const healthAbortRef = useRef<AbortController | null>(null)
+  const nextIdRef = useRef(1)
+  const prevSpaceRef = useRef(spaceId)
+  const spaceIdRef = useRef(spaceId)
+  spaceIdRef.current = spaceId
 
-  const roomConfig = roomChatConfig[spaceId] || defaultConfig
-
-  // Reiniciar conversación cuando cambia la sala.
-  useEffect(() => {
-    setMessages([
-      {
-        role: 'assistant',
-        content: roomConfig.greeting,
-      },
-    ])
-    setQuestion('')
-    setLoading(false)
-  }, [spaceId, spaceName])
-
-  // Desplazamiento automático al último mensaje.
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'end',
-    })
-  }, [messages, loading])
-
-  // Enfocar el campo al abrir.
-  useEffect(() => {
-    if (!isOpen) return
-
-    const timer = window.setTimeout(() => {
-      inputRef.current?.focus()
-    }, 200)
-
-    return () => window.clearTimeout(timer)
-  }, [isOpen])
-
-  // Cerrar con Escape.
-  useEffect(() => {
-    if (!isOpen) return
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsOpen(false)
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [isOpen])
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-
-    const text = question.trim()
-
-    if (!text || loading) return
-
-    const previousMessages = messages.filter(
-      (message) => message.content.trim().length > 0,
-    )
-
-    setMessages((current) => [
-      ...current,
-      { role: 'user', content: text },
-    ])
-
-    setQuestion('')
+  const runRequest = useCallback(async (text: string, baseHistory: ChatTurn[], requestSpaceId: SpaceId) => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     setLoading(true)
 
     try {
-      const response = await fetch(`${API_URL}/api/guide/chat`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          question: text,
-          spaceId,
-          history: previousMessages.slice(-8),
-        }),
+      const answer = await askVirtualGuide({
+        question: text,
+        spaceId: requestSpaceId,
+        history: baseHistory.slice(-8),
+        signal: controller.signal,
       })
-
-      const data = (await response.json()) as ChatResponse
-
-      if (!response.ok) {
-        throw new Error(
-          data.message ||
-            data.error ||
-            'No se pudo obtener una respuesta.',
-        )
-      }
-
-      if (!data.answer) {
-        throw new Error(
-          'El servidor no devolvió una respuesta válida.',
-        )
-      }
-
-      setMessages((current) => [
-        ...current,
-        {
-          role: 'assistant',
-          content: data.answer!,
-        },
-      ])
+      if (controller.signal.aborted || spaceIdRef.current !== requestSpaceId) return
+      setTurns((current) => [...current, { id: nextIdRef.current++, role: 'assistant', content: answer }])
+      setHealth('ok')
     } catch (error) {
-      const errorMessage =
-        error instanceof Error
+      if (controller.signal.aborted || spaceIdRef.current !== requestSpaceId) return
+      const message =
+        error instanceof GuideApiError
           ? error.message
-          : 'No se pudo conectar con la guía virtual.'
-
-      setMessages((current) => [
-        ...current,
-        {
-          role: 'assistant',
-          content: `No pude responder en este momento. ${errorMessage} Comprueba que el servidor de la guía esté funcionando.`,
-        },
-      ])
+          : 'La guía no pudo responder en este momento. Inténtalo de nuevo en unos instantes.'
+      setTurns((current) => [...current, { id: nextIdRef.current++, role: 'assistant', content: message, error: true }])
+      if (error instanceof GuideApiError && (error.status === 0 || error.status === 502 || error.status === 503)) {
+        setHealth('unavailable')
+      }
     } finally {
-      setLoading(false)
+      if (abortRef.current === controller) {
+        abortRef.current = null
+        setLoading(false)
+      }
     }
+  }, [])
+
+  const submitQuestion = (raw: string) => {
+    const text = raw.trim()
+    if (loading || text.length < 2) return
+    const baseHistory: ChatTurn[] = turns
+      .filter((t) => !t.error)
+      .map(({ role, content }) => ({ role, content }))
+      .slice(-8)
+    setTurns((current) => [...current, { id: nextIdRef.current++, role: 'user', content: text }])
+    setQuestion('')
+    void runRequest(text, baseHistory, spaceId)
   }
 
-  function sendSuggestion(suggestion: string) {
-    setQuestion(suggestion)
-    inputRef.current?.focus()
+  const retryError = (errorId: number) => {
+    if (loading) return
+    const errorIndex = turns.findIndex((t) => t.id === errorId)
+    if (errorIndex < 0) return
+    let userIndex = -1
+    for (let i = errorIndex - 1; i >= 0; i--) {
+      if (turns[i].role === 'user') {
+        userIndex = i
+        break
+      }
+    }
+    if (userIndex < 0) return
+
+    const kept = turns.slice(0, userIndex + 1)
+    const baseHistory: ChatTurn[] = kept
+      .slice(0, userIndex)
+      .filter((t) => !t.error)
+      .map(({ role, content }) => ({ role, content }))
+      .slice(-8)
+    const questionText = turns[userIndex].content
+    setTurns(kept)
+    void runRequest(questionText, baseHistory, spaceId)
+  }
+
+  const checkHealth = useCallback(() => {
+    healthAbortRef.current?.abort()
+    const controller = new AbortController()
+    healthAbortRef.current = controller
+    const timeoutId = window.setTimeout(() => controller.abort(), 5000)
+    setHealth('checking')
+    void fetchGuideHealth(controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return
+        setHealth(result.reachable && result.aiConfigured ? 'ok' : 'unavailable')
+      })
+      .finally(() => window.clearTimeout(timeoutId))
+  }, [])
+
+  // Al cambiar de sala: cancelar petición en curso y empezar con el saludo del nuevo ambiente.
+  useEffect(() => {
+    if (prevSpaceRef.current === spaceId) return
+    prevSpaceRef.current = spaceId
+    abortRef.current?.abort()
+    abortRef.current = null
+    setTurns([])
+    setQuestion('')
+    setLoading(false)
+  }, [spaceId])
+
+  useEffect(
+    () => () => {
+      abortRef.current?.abort()
+      healthAbortRef.current?.abort()
+    },
+    [],
+  )
+
+  // Estado real del backend cuando se abre el chat.
+  useEffect(() => {
+    if (open) checkHealth()
+  }, [open, checkHealth])
+
+  // Desplazar al último mensaje dentro del contenedor del chat (sin mover la página).
+  useEffect(() => {
+    if (!open) return
+    const el = scrollRef.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }, [turns, loading, open])
+
+  // En pantallas táctiles no auto-enfocamos: el teclado taparía el saludo y las sugerencias.
+  useEffect(() => {
+    if (!open || hiddenByUi) return
+    if (window.matchMedia('(pointer: coarse)').matches) return
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 200)
+    return () => window.clearTimeout(timer)
+  }, [open, hiddenByUi])
+
+  // Escape cierra el chat solo si está visible (evita cerrar también mapa/ficha a la vez).
+  useEffect(() => {
+    if (!open || hiddenByUi) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onOpenChange(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, hiddenByUi, onOpenChange])
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    submitQuestion(question)
   }
 
   return (
     <div
-      className="
-        fixed
-        inset-x-3
-        bottom-3
-        z-30
-        flex
-        flex-col
-        items-end
-        pointer-events-none
-        sm:inset-x-auto
-        sm:right-5
-        sm:bottom-4
-      "
-      style={{
-        paddingBottom: 'env(safe-area-inset-bottom)',
-      }}
+      className={`pointer-events-none absolute inset-x-3 z-30 flex flex-col items-end sm:right-4 sm:left-auto ${hiddenByUi ? 'hidden' : ''}`}
+      style={{ bottom: `${bottomOffset}px` }}
     >
-      {/* PANEL DEL CHAT */}
-      {isOpen && (
+      {open && (
         <section
+          id="guide-chat-panel"
           aria-label="Chat con la guía virtual"
-          aria-live="off"
-          className="
-            pointer-events-auto
-            mb-3
-            flex
-            w-full
-            max-w-[390px]
-            h-[min(480px,calc(100dvh-12rem))]
-            min-h-[240px]
-            flex-col
-            overflow-hidden
-            rounded-[22px]
-            border
-            border-[#b99a62]/35
-            bg-[#29251f]/90
-            backdrop-blur-md
-            text-white
-            shadow-[0_20px_70px_rgba(0,0,0,0.5)]
-            animate-in
-            fade-in
-            slide-in-from-bottom-3
-            duration-300
-            sm:mb-4
-          "
+          className="mm-fade-in glass pointer-events-auto mb-2.5 flex w-full max-w-[380px] flex-col overflow-hidden rounded-2xl select-text"
+          style={{
+            // Nunca sube por encima de la cabecera (~68px + safe-area); las pastillas de estado
+            // se ocultan mientras el chat está abierto para dar más aire a los mensajes.
+            height: `min(430px, max(210px, calc(100dvh - env(safe-area-inset-top, 0px) - ${bottomOffset + 130}px)))`,
+          }}
         >
-          {/* ENCABEZADO */}
-          <header
-            className="
-              relative
-              shrink-0
-              overflow-hidden
-              border-b
-              border-[#b99a62]/25
-              bg-gradient-to-br
-              from-[#493b2d]/90
-              to-[#29231d]/90
-              backdrop-blur-md
-              px-4
-              py-3
-              sm:px-5
-              sm:py-3.5
-            "
-          >
-            <div
-              className="
-                pointer-events-none
-                absolute
-                -right-10
-                -top-12
-                h-36
-                w-36
-                rounded-full
-                bg-[#c6a46a]/10
-                blur-2xl
-              "
-            />
-
-            <div className="relative flex items-center gap-3">
-              <div
-                className="
-                  flex
-                  h-11
-                  w-11
-                  shrink-0
-                  items-center
-                  justify-center
-                  rounded-full
-                  border-2
-                  border-[#c6a46a]/70
-                  bg-gradient-to-br
-                  from-[#a98750]
-                  to-[#60492c]
-                  text-sm
-                  font-bold
-                  tracking-wider
-                  text-white
-                  shadow-lg
-                "
-              >
+          {/* Encabezado */}
+          <header className="shrink-0 border-b border-oro-400/20 bg-tierra-900/80 px-3.5 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-oro-400/60 bg-gradient-to-br from-madera-600 to-vino-700 font-serif text-sm font-bold text-oro-300 shadow">
                 HC
               </div>
-
               <div className="min-w-0 flex-1">
-                <h3 className="text-base font-semibold text-[#f2e5c6]">
-                  Guía virtual
-                </h3>
-
-                <p className="truncate text-xs text-[#e0c994]">
-                  {spaceName}
-                </p>
-
-                <div className="mt-1 flex items-center gap-1.5">
+                <h2 className="font-serif text-base leading-tight text-crema-50">Guía conversacional</h2>
+                <p className="truncate text-[11px] text-oro-300/85">{spaceName}</p>
+                <div className="mt-0.5 flex items-center gap-1.5">
                   <span
-                    className="
-                      h-2
-                      w-2
-                      rounded-full
-                      bg-emerald-400
-                      shadow-[0_0_8px_#34d399]
-                    "
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      health === 'ok'
+                        ? 'bg-emerald-400'
+                        : health === 'checking'
+                          ? 'animate-pulse bg-oro-300'
+                          : 'bg-amber-400'
+                    }`}
                   />
-
-                  <span className="text-[10px] text-[#e8d3a5]">
-                    Disponible para ayudarte
+                  <span className="text-[10px] text-crema-100/70">
+                    {health === 'ok'
+                      ? 'Disponible para ayudarte'
+                      : health === 'checking'
+                        ? 'Comprobando conexión…'
+                        : 'No disponible ahora'}
                   </span>
+                  {health === 'unavailable' && (
+                    <button
+                      type="button"
+                      onClick={checkHealth}
+                      className="ml-1 rounded-full border border-oro-400/30 px-1.5 py-0.5 text-[9px] font-semibold text-oro-300 hover:bg-oro-400/10"
+                    >
+                      Reintentar
+                    </button>
+                  )}
                 </div>
               </div>
-
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
-                className="
-                  flex
-                  h-9
-                  w-9
-                  shrink-0
-                  items-center
-                  justify-center
-                  rounded-full
-                  text-2xl
-                  text-white/60
-                  transition
-                  hover:bg-white/10
-                  hover:text-white
-                "
+                onClick={() => onOpenChange(false)}
                 aria-label="Cerrar chat"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-crema-100/70 transition hover:bg-crema-100/10 hover:text-crema-50"
               >
-                ×
+                <Icon name="close" size={16} />
               </button>
             </div>
           </header>
 
-          {/* ÁREA DE MENSAJES */}
+          {/* Mensajes */}
           <div
-            className="
-              flex
-              min-h-0
-              flex-1
-              flex-col
-              gap-4
-              overflow-x-hidden
-              overflow-y-auto
-              overscroll-contain
-              bg-[#302a23]/85
-              backdrop-blur-sm
-              p-3
-              sm:p-4
-              [scrollbar-color:#806b47_transparent]
-              [scrollbar-width:thin]
-            "
-            aria-label="Mensajes de la conversación"
+            ref={scrollRef}
+            role="log"
             aria-live="polite"
+            aria-label="Mensajes de la conversación"
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto overscroll-contain bg-tierra-950/45 p-3 [scrollbar-color:rgba(226,189,115,0.35)_transparent] [scrollbar-width:thin]"
           >
-            <div className="flex shrink-0 justify-center">
-              <span
-                className="
-                  rounded-full
-                  border
-                  border-[#c6a46a]/25
-                  bg-[#c6a46a]/10
-                  px-3
-                  py-1
-                  text-center
-                  text-[9px]
-                  font-medium
-                  tracking-[1.5px]
-                  text-[#e0c994]
-                "
-              >
-                HUELLA CHAPACA · HISTORIA Y CULTURA
+            {/* Saludo del ambiente (no se envía en el historial) */}
+            <div className="flex shrink-0 items-end gap-2">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-oro-400/35 bg-tierra-800 text-[9px] font-bold text-oro-300">
+                HC
               </span>
+              <p className="max-w-[85%] rounded-2xl rounded-bl-sm border border-oro-400/15 bg-tierra-800/90 px-3.5 py-2.5 text-[13px] leading-relaxed text-crema-100">
+                {greeting}
+              </p>
             </div>
 
-            {/* MENSAJES */}
-            {messages.map((message, index) => (
-              <div
-                key={`${index}-${message.role}`}
-                className={`
-                  flex
-                  shrink-0
-                  items-end
-                  gap-2
-                  ${
-                    message.role === 'user'
-                      ? 'justify-end'
-                      : 'justify-start'
-                  }
-                `}
-              >
-                {message.role === 'assistant' && (
-                  <div
-                    className="
-                      mb-1
-                      flex
-                      h-7
-                      w-7
-                      shrink-0
-                      items-center
-                      justify-center
-                      rounded-full
-                      border
-                      border-[#c6a46a]/40
-                      bg-[#594735]/90
-                      text-[9px]
-                      font-bold
-                      text-[#f0d9a9]
-                    "
-                  >
+            {turns.map((turn) => (
+              <div key={turn.id} className={`flex shrink-0 items-end gap-2 ${turn.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                {turn.role === 'assistant' && !turn.error && (
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-oro-400/35 bg-tierra-800 text-[9px] font-bold text-oro-300">
                     HC
-                  </div>
+                  </span>
                 )}
-
                 <div
-                  className={`
-                    max-w-[85%]
-                    whitespace-pre-wrap
-                    break-words
-                    rounded-2xl
-                    px-4
-                    py-3
-                    text-[13px]
-                    leading-[1.7]
-                    shadow-md
-                    ${
-                      message.role === 'user'
-                        ? `
-                          rounded-br-sm
-                          border border-[#c39a5b]/30
-                          bg-gradient-to-br
-                          from-[#98703d]
-                          to-[#76552f]
-                          text-white
-                        `
-                        : `
-                          rounded-bl-sm
-                          border border-white/[0.06]
-                          bg-[#494035]/90
-                          text-[#f0eee6]
-                        `
-                    }
-                  `}
+                  className={`max-w-[86%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed break-words whitespace-pre-wrap shadow ${
+                    turn.role === 'user'
+                      ? 'rounded-br-sm border border-oro-400/30 bg-vino-700/90 text-crema-50'
+                      : turn.error
+                        ? 'rounded-bl-sm border border-amber-400/35 bg-tierra-900/95 text-crema-100'
+                        : 'rounded-bl-sm border border-oro-400/15 bg-tierra-800/90 text-crema-100'
+                  }`}
+                  role={turn.error ? 'alert' : undefined}
                 >
-                  {message.content}
+                  <p>{turn.content}</p>
+                  {turn.error && (
+                    <button
+                      type="button"
+                      onClick={() => retryError(turn.id)}
+                      disabled={loading}
+                      className="mt-2 rounded-lg border border-oro-400/40 px-2.5 py-1 text-[11px] font-semibold text-oro-300 transition hover:bg-oro-400/10 disabled:opacity-40"
+                    >
+                      Reintentar pregunta
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
 
-            {/* INDICADOR DE CARGA */}
             {loading && (
-              <div className="flex shrink-0 items-center gap-2">
-                <div
-                  className="
-                    flex
-                    h-7
-                    w-7
-                    items-center
-                    justify-center
-                    rounded-full
-                    bg-[#594735]/90
-                    text-[9px]
-                    font-bold
-                    text-[#f0d9a9]
-                  "
-                >
+              <div className="flex shrink-0 items-center gap-2" role="status" aria-label="La guía está escribiendo">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-oro-400/35 bg-tierra-800 text-[9px] font-bold text-oro-300">
                   HC
-                </div>
-
-                <div className="flex items-center gap-1 rounded-2xl bg-[#494035]/90 px-4 py-3">
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-[#d1b47e]" />
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-[#d1b47e] [animation-delay:150ms]" />
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-[#d1b47e] [animation-delay:300ms]" />
+                </span>
+                <div className="flex items-center gap-1.5 rounded-2xl rounded-bl-sm border border-oro-400/15 bg-tierra-800/90 px-3.5 py-3">
+                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-oro-300" />
+                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-oro-300 [animation-delay:150ms]" />
+                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-oro-300 [animation-delay:300ms]" />
                 </div>
               </div>
             )}
 
-            {/* PREGUNTAS SUGERIDAS */}
-            {!loading && messages.length === 1 && (
-              <div className="mt-1 shrink-0">
-                <p
-                  className="
-                    mb-2
-                    text-[10px]
-                    font-medium
-                    uppercase
-                    tracking-widest
-                    text-[#d7b77c]
-                  "
-                >
-                  Puedes preguntarme sobre
+            {turns.length === 0 && !loading && suggestions.length > 0 && (
+              <div className="mt-0.5 shrink-0">
+                <p className="mb-1.5 text-[10px] font-semibold tracking-[0.14em] text-oro-300/85 uppercase">
+                  Puedes preguntarme
                 </p>
-
-                <div className="flex flex-col gap-2">
-                  {roomConfig.suggestions.map((suggestion) => (
+                <div className="flex flex-col gap-1.5">
+                  {suggestions.map((suggestion) => (
                     <button
                       key={suggestion}
                       type="button"
-                      onClick={() => sendSuggestion(suggestion)}
-                      className="
-                        rounded-xl
-                        border
-                        border-[#b99a62]/25
-                        bg-[#494035]/80
-                        px-3
-                        py-3
-                        text-left
-                        text-xs
-                        text-[#e8dcc3]
-                        transition
-                        hover:border-[#c6a46a]/60
-                        hover:bg-[#594a38]/90
-                        active:scale-[0.98]
-                      "
+                      onClick={() => submitQuestion(suggestion)}
+                      className="rounded-xl border border-oro-400/25 bg-crema-100/[0.04] px-3 py-2 text-left text-xs leading-snug text-crema-100 transition hover:border-oro-400/50 hover:bg-crema-100/10 active:scale-[0.99]"
                     >
-                      <span className="mr-2 text-[#d7b77c]">
-                        ✧
-                      </span>
                       {suggestion}
                     </button>
                   ))}
                 </div>
               </div>
             )}
-
-            <div
-              ref={messagesEndRef}
-              className="h-px shrink-0"
-            />
           </div>
 
-          {/* FORMULARIO */}
-          <footer
-            className="
-              shrink-0
-              border-t
-              border-[#c6a46a]/25
-              bg-[#29231e]/90
-              backdrop-blur-md
-              p-3
-              sm:p-4
-            "
-          >
-            <form
-              onSubmit={handleSubmit}
-              className="flex min-w-0 items-center gap-2"
-            >
-              <div
-                className="
-                  flex
-                  min-w-0
-                  flex-1
-                  items-center
-                  rounded-xl
-                  border
-                  border-white/10
-                  bg-[#494037]/80
-                  px-3
-                  transition
-                  focus-within:border-[#c6a46a]/70
-                "
-              >
-                <input
-                  ref={inputRef}
-                  value={question}
-                  onChange={(event) =>
-                    setQuestion(event.target.value)
-                  }
-                  placeholder="Escribe tu pregunta..."
-                  maxLength={1200}
-                  disabled={loading}
-                  className="
-                    min-w-0
-                    w-full
-                    bg-transparent
-                    py-3
-                    text-base
-                    text-white
-                    outline-none
-                    placeholder:text-sm
-                    placeholder:text-white/50
-                    disabled:opacity-50
-                  "
-                  aria-label="Escribe tu pregunta"
-                />
-              </div>
-
+          {/* Formulario y aviso editorial */}
+          <footer className="shrink-0 border-t border-oro-400/20 bg-tierra-900/85 p-2.5">
+            <form onSubmit={handleSubmit} className="flex min-w-0 items-center gap-2">
+              <input
+                ref={inputRef}
+                value={question}
+                onChange={(event) => setQuestion(event.target.value)}
+                placeholder="Escribe tu pregunta…"
+                aria-label="Escribe tu pregunta"
+                maxLength={1200}
+                enterKeyHint="send"
+                autoComplete="off"
+                disabled={loading}
+                className="min-w-0 flex-1 rounded-xl border border-crema-100/15 bg-tierra-950/60 px-3 py-2.5 text-base text-crema-50 outline-none transition placeholder:text-xs placeholder:text-crema-100/40 focus:border-oro-400/60 disabled:opacity-50"
+              />
               <button
                 type="submit"
-                disabled={loading || !question.trim()}
-                className="
-                  flex
-                  h-11
-                  shrink-0
-                  items-center
-                  justify-center
-                  gap-1.5
-                  rounded-xl
-                  bg-gradient-to-br
-                  from-[#b48b4d]
-                  to-[#86602f]
-                  px-3
-                  sm:px-4
-                  text-xs
-                  font-semibold
-                  text-white
-                  shadow-lg
-                  transition
-                  hover:brightness-110
-                  active:scale-95
-                  disabled:cursor-not-allowed
-                  disabled:opacity-40
-                "
+                disabled={loading || question.trim().length < 2}
+                aria-label="Enviar pregunta"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-oro-300 to-oro-500 text-tierra-950 shadow transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Enviar
-                <span aria-hidden="true">➤</span>
+                <Icon name="send" size={16} />
               </button>
             </form>
-
-            <p
-              className="
-                mt-2
-                text-center
-                text-[9px]
-                tracking-wide
-                text-white/45
-              "
-            >
-              SAN LORENZO TE CONQUISTA · HUELLA CHAPACA
+            <p className="mt-1.5 px-0.5 text-[9px] leading-snug text-crema-100/45">
+              Respuestas generadas con IA a partir del contenido preliminar del recorrido, pendiente de validación patrimonial.
             </p>
           </footer>
         </section>
       )}
 
-      {/* BOTÓN FLOTANTE */}
+      {/* Botón de acceso */}
       <button
         type="button"
-        onClick={() => setIsOpen((current) => !current)}
-        className="
-          pointer-events-auto
-          flex
-          shrink-0
-          items-center
-          gap-3
-          rounded-full
-          border
-          border-[#c6a46a]/40
-          bg-gradient-to-r
-          from-[#493b2d]/95
-          to-[#29231d]/95
-          backdrop-blur-md
-          px-4
-          py-3
-          sm:px-5
-          sm:py-3.5
-          text-sm
-          font-semibold
-          text-[#f4e8cf]
-          shadow-[0_8px_30px_rgba(0,0,0,0.35)]
-          transition
-          duration-300
-          hover:-translate-y-1
-          hover:border-[#d4b477]
-          hover:shadow-xl
-          active:scale-95
-        "
-        aria-expanded={isOpen}
-        aria-label={
-          isOpen
-            ? 'Cerrar guía virtual'
-            : 'Consultar a la guía'
-        }
+        onClick={() => onOpenChange(!open)}
+        aria-expanded={open}
+        aria-controls="guide-chat-panel"
+        aria-label={open ? 'Cerrar chat de la guía' : 'Preguntar a la guía'}
+        className={`pointer-events-auto flex shrink-0 items-center gap-2 rounded-full px-3.5 py-2 text-xs font-semibold text-crema-50 transition active:scale-95 ${
+          open ? 'glass' : 'glass border-oro-400/40'
+        }`}
       >
-        <span
-          className="
-            flex
-            h-7
-            w-7
-            items-center
-            justify-center
-            rounded-full
-            bg-[#c6a46a]/20
-            text-[#e6c98f]
-          "
-        >
-          {isOpen ? '×' : '✧'}
+        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-oro-400/15 text-oro-300">
+          <Icon name={open ? 'close' : 'chat'} size={14} />
         </span>
-
-        {isOpen ? 'Cerrar guía' : 'Consultar a la guía'}
+        {open ? 'Cerrar chat' : 'Preguntar a la guía'}
       </button>
     </div>
   )

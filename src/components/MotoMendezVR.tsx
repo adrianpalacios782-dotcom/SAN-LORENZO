@@ -21,8 +21,8 @@ import {
 import type { MotoMendezEngine as Engine, RenderMode } from './moto-mendez/engine'
 import { Icon } from './moto-mendez/icons'
 import { formatTime, unlockNarration, useGuideNarration } from './moto-mendez/useGuideNarration'
-// Mio
 import GuideChat from './GuideChat'
+
 interface GuidePlayerHandle {
   play: () => void
 }
@@ -37,6 +37,7 @@ const JOYSTICK_ENABLED = false
 export default function MotoMendezVR() {
   const containerRef = useRef<HTMLDivElement>(null)
   const labelsRef = useRef<HTMLDivElement>(null)
+  const bottomControlsRef = useRef<HTMLDivElement>(null)
   const engineRef = useRef<Engine | null>(null)
   const guideRef = useRef<GuidePlayerHandle | null>(null)
 
@@ -50,12 +51,14 @@ export default function MotoMendezVR() {
   const [renderMode, setRenderMode] = useState<RenderMode>('panorama')
   const [hotspot, setHotspot] = useState<InfoHotspot | null>(null)
   const [mapOpen, setMapOpen] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
   const [gyroOn, setGyroOn] = useState(false)
   const [gyroBusy, setGyroBusy] = useState(false)
   const [xrSupported, setXrSupported] = useState(false)
   const [immersive, setImmersive] = useState<'none' | 'xr' | 'cardboard'>('none')
   const [toast, setToast] = useState<string | null>(null)
   const [showHints, setShowHints] = useState(true)
+  const [bottomControlsHeight, setBottomControlsHeight] = useState(0)
 
   const space = SPACES_BY_ID[spaceId]
   const pastRef = useRef(past)
@@ -204,6 +207,21 @@ export default function MotoMendezVR() {
   const immersiveUiHidden = immersive !== 'none'
   const controlsVisible = started && !immersiveUiHidden
 
+  // Altura del bloque inferior (guía, 1820 y leyenda) para ubicar el chat sin taparlo.
+  useEffect(() => {
+    const el = bottomControlsRef.current
+    if (!el || !controlsVisible) return
+    const update = () => setBottomControlsHeight(el.getBoundingClientRect().height)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    window.addEventListener('resize', update)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [controlsVisible])
+
   return (
     <div className="mm-root fixed inset-0 overflow-hidden bg-tierra-950 font-sans text-crema-100 select-none">
       {/* Escena 3D */}
@@ -251,8 +269,11 @@ export default function MotoMendezVR() {
             onVR={enterVR}
           />
 
-          {/* Chips de estado */}
-          <div className="absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-4" style={{ top: 'calc(env(safe-area-inset-top) + 76px)' }}>
+          {/* Chips de estado (se ocultan con el chat abierto para no solaparse con su panel) */}
+          <div
+            className={`absolute inset-x-0 z-10 flex-col items-center gap-2 px-4 ${chatOpen ? 'hidden' : 'flex'}`}
+            style={{ top: 'calc(env(safe-area-inset-top) + 76px)' }}
+          >
             <div className="flex items-center gap-2">
               <span className="glass flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-semibold tracking-[0.14em] text-oro-300 uppercase">
                 <Icon name={renderMode === 'panorama' ? 'photo' : 'cube'} size={12} />
@@ -297,6 +318,7 @@ export default function MotoMendezVR() {
 
       {/* Controles inferiores: la guía queda montada siempre para que la narración siga activa */}
       <div
+        ref={bottomControlsRef}
         className={`absolute inset-x-0 bottom-0 z-20 flex-col gap-3 px-3 ${controlsVisible ? 'flex' : 'hidden'}`}
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 10px)' }}
       >
@@ -320,14 +342,6 @@ export default function MotoMendezVR() {
           </p>
         )}
       </div>
-      {/* Mio */}
-      {/* Chat de la guía virtual */}
-      {started && (
-          <GuideChat
-            spaceId={spaceId}
-            spaceName={space.name}
-          />
-      )}
 
       {/* Modo gafas: salir */}
       {immersive === 'cardboard' && (
@@ -338,6 +352,20 @@ export default function MotoMendezVR() {
         >
           <Icon name="close" size={14} /> Salir del modo gafas
         </button>
+      )}
+
+      {/* Guía conversacional con IA (texto; independiente del reproductor de narración) */}
+      {started && (
+        <GuideChat
+          spaceId={space.id}
+          spaceName={space.shortName}
+          greeting={space.guide.chat.greeting}
+          suggestions={space.guide.chat.suggestions}
+          hiddenByUi={!controlsVisible || mapOpen || hotspot !== null}
+          bottomOffset={bottomControlsHeight + 8}
+          open={chatOpen}
+          onOpenChange={setChatOpen}
+        />
       )}
 
       {hotspot && <HotspotModal hotspot={hotspot} past={past} onClose={() => setHotspot(null)} />}

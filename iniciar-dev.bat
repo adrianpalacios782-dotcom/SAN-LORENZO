@@ -33,6 +33,20 @@ if defined TUNEL_PORT set "PUERTO=%TUNEL_PORT%"
 set "TUNEL_DIR=node_modules\.cache\huella-tunel"
 set "TUNEL_URL_FILE=%TUNEL_DIR%\url.txt"
 set "TUNEL_PID_FILE=%TUNEL_DIR%\tunel.pid"
+set "BACKEND_PORT=8787"
+set "BACKEND_PID_FILE=%TUNEL_DIR%\backend-%PUERTO%.pid"
+set "BACKEND_LOG=%TUNEL_DIR%\backend-%PUERTO%.log"
+
+if not "%CHAT_BACKEND%"=="0" (
+  if not exist "%TUNEL_DIR%" mkdir "%TUNEL_DIR%" >nul 2>nul
+  del /q "%BACKEND_PID_FILE%" >nul 2>nul
+  echo Iniciando backend de la guía conversacional ^(puerto %BACKEND_PORT%^)...
+  set "CHAT_PID_FILE=%BACKEND_PID_FILE%"
+  start "Backend Guia Huella Chapaca" /min cmd /c "node scripts\chat-backend.mjs --port %BACKEND_PORT% --watch-port %PUERTO% > %BACKEND_LOG% 2>&1"
+) else (
+  echo Backend de la guía conversacional desactivado ^(CHAT_BACKEND=0^).
+  echo.
+)
 
 if not exist "scripts\tunel.mjs" (
   echo [ERROR] Falta el archivo scripts\tunel.mjs.
@@ -65,10 +79,14 @@ if defined ENLACE (
 )
 
 echo Iniciando servidor local y de red (accesible desde el celular)...
-echo Presiona Ctrl + C para detenerlo (el túnel también se cierra).
+echo Presiona Ctrl + C para detenerlo (también se cierran el backend y el túnel).
 echo.
 call npm run dev -- --host --port %PUERTO% --strictPort --open
 set "CODIGO=%errorlevel%"
+
+set "BACKEND_PID="
+if exist "%BACKEND_PID_FILE%" set /p BACKEND_PID=<"%BACKEND_PID_FILE%"
+if defined BACKEND_PID taskkill /PID %BACKEND_PID% /T /F >nul 2>nul
 
 set "TUNEL_PID="
 if exist "%TUNEL_PID_FILE%" set /p TUNEL_PID=<"%TUNEL_PID_FILE%"

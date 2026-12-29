@@ -27,6 +27,66 @@ TUNEL_DIR="node_modules/.cache/huella-tunel"
 TUNEL_LOG="$TUNEL_DIR/tunel.log"
 TUNEL_URL_FILE="$TUNEL_DIR/url.txt"
 TUNEL_PID=""
+BACKEND_PORT="8787"
+BACKEND_LOG="$TUNEL_DIR/backend-$PUERTO.log"
+BACKEND_PID_FILE="$TUNEL_DIR/backend-$PUERTO.pid"
+BACKEND_PID=""
+
+detener_backend() {
+  # chat-backend.mjs guarda su PID en BACKEND_PID_FILE solo si inició el servidor; si reutilizó uno existente, no lo toca.
+  local bpid=""
+  if [ -f "$BACKEND_PID_FILE" ]; then
+    bpid="$(head -n 1 "$BACKEND_PID_FILE" 2>/dev/null || true)"
+  fi
+  if [ -z "$bpid" ] && [ -n "$BACKEND_PID" ]; then
+    bpid="$BACKEND_PID"
+  fi
+  if [ -n "$bpid" ] && kill -0 "$bpid" 2>/dev/null; then
+    kill "$bpid" 2>/dev/null || true
+    local i
+    for i in 1 2 3 4 5 6; do
+      kill -0 "$bpid" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill -9 "$bpid" 2>/dev/null || true
+  fi
+  rm -f "$BACKEND_PID_FILE"
+  BACKEND_PID=""
+}
+
+iniciar_backend() {
+  if [ ! -d "backend" ]; then
+    echo "[AVISO] No existe la carpeta backend/; la guía conversacional quedará sin servidor."
+    echo
+    return 0
+  fi
+  mkdir -p "$TUNEL_DIR"
+  rm -f "$BACKEND_PID_FILE"
+  : >"$BACKEND_LOG"
+  CHAT_PADRE_PID="$$" CHAT_PID_FILE="$BACKEND_PID_FILE" node scripts/chat-backend.mjs --port "$BACKEND_PORT" --watch-port "$PUERTO" >"$BACKEND_LOG" 2>&1 &
+  BACKEND_PID=$!
+
+  local intento
+  for intento in $(seq 1 120); do
+    if (exec 3<>"/dev/tcp/127.0.0.1/$BACKEND_PORT") 2>/dev/null; then
+      grep '^\[chat-backend\]' "$BACKEND_LOG" || true
+      echo
+      return 0
+    fi
+    if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  grep '^\[chat-backend\]' "$BACKEND_LOG" || true
+  echo "[AVISO] El backend de la guía no respondió en el puerto $BACKEND_PORT."
+  echo "        El recorrido 3D y la narración siguen funcionando igual."
+  echo "        Detalle en: $BACKEND_LOG"
+  echo
+  detener_backend
+  return 1
+}
 
 detener_tunel() {
   if [ -n "$TUNEL_PID" ] && kill -0 "$TUNEL_PID" 2>/dev/null; then
@@ -66,6 +126,7 @@ iniciar_tunel() {
 
 pause_on_exit() {
   local code=$?
+  detener_backend
   detener_tunel
   echo
   if [ "$code" -ne 0 ]; then
@@ -74,12 +135,14 @@ pause_on_exit() {
   if [ -t 0 ]; then
     read -r -p "Presiona Enter para cerrar..." _ || true
   elif [ -e /dev/tty ]; then
-    read -r -p "Presiona Enter para cerrar..." _ < /dev/tty || true
+    read -r -p "Presiona Enter para cerrar..." _ < /dev/tty 2>/dev/null || true
   else
     sleep 15
   fi
 }
 trap pause_on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "============================================================"
 echo "  HUELLA CHAPACA · Casa del Moto Méndez (3D / VR)"
@@ -120,6 +183,13 @@ if puerto_ocupado; then
   exit 1
 fi
 
+if [ "${CHAT_BACKEND:-1}" != "0" ]; then
+  iniciar_backend || true
+else
+  echo "Backend de la guía conversacional desactivado (CHAT_BACKEND=0)."
+  echo
+fi
+
 if [ "${TUNEL:-1}" != "0" ]; then
   echo "Generando enlace público para compartir (túnel)..."
   iniciar_tunel || true
@@ -129,6 +199,6 @@ else
 fi
 
 echo "Iniciando servidor local y de red (accesible desde el celular)..."
-echo "Presiona Ctrl + C para detenerlo (el túnel también se cierra)."
+echo "Presiona Ctrl + C para detenerlo (también se cierran el backend y el túnel)."
 echo
 npm run dev -- --host --port "$PUERTO" --strictPort --open

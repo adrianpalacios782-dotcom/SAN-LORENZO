@@ -24,6 +24,8 @@ export type UiIconName =
   | 'pin'
   | 'expand'
   | 'hand'
+  | 'chat'
+  | 'send'
 
 const PATHS: Record<UiIconName, string> = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/>',
@@ -53,6 +55,8 @@ const PATHS: Record<UiIconName, string> = {
   pin: '<path d="M12 21s-6.5-5.4-6.5-11a6.5 6.5 0 0 1 13 0c0 5.6-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/>',
   expand: '<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>',
   hand: '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 10.5V4a1.5 1.5 0 0 1 3 0v7"/><path d="M14 10.5V5.5a1.5 1.5 0 0 1 3 0V14c0 4-2.5 7-6.5 7S5 18.5 4 15.5l-1-3a1.5 1.5 0 0 1 2.7-1.2L8 14"/>',
+  chat: '<path d="M20.5 11.5a8.5 8.5 0 0 1-12.4 7.5L3.5 20l1.1-4.4A8.5 8.5 0 1 1 20.5 11.5Z"/><path d="M8.5 10.5h7"/><path d="M8.5 13.5h4.5"/>',
+  send: '<path d="M21 3 10.5 13.5"/><path d="m21 3-6.8 18-3.7-7.5L3 9.8 21 3Z"/>',
 }
 
 /** SVG como cadena, para nodos DOM creados fuera de React. */
